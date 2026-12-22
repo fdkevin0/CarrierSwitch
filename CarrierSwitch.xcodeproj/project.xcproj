@@ -7,7 +7,8 @@
   "localizations": {
     "development": "en",
     "supported": [
-      "Base",
+      "zh-Hans",
+      "zh-Hant",
     ],
   },
   "files": [
@@ -52,6 +53,7 @@
     { "kind": "folder", "path": "Tests/UITests", "target-membership": [ "CarrierSwitchUITests" ] },
     { "kind": "folder", "path": "Tests/EngineTests", "target-membership": [ "CarrierSwitchTests" ] },
     { "kind": "folder", "path": "CarrierSwitch/Engine", "target-membership": [ "CarrierSwitchTests" ] },
+    { "kind": "folder", "path": "CarrierSwitch/Model", "target-membership": [ "CarrierSwitchTests" ] },
   ],
   "targets": [
     {
