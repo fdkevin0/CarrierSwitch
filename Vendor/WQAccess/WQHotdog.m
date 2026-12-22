@@ -30,7 +30,8 @@
 #import "WQHotdog.h"
 #import "WQAccess.h"           // wq_log
 #import "WQAccessSafety.h"     // WQSiriClientBundleID
-#import "WQLocalization.h"
+#define WQLocalized(s) (s)
+#define WQLocalizedFormat(fmt, ...) [NSString stringWithFormat:(fmt), __VA_ARGS__]
 #import <objc/message.h>
 #import <TargetConditionals.h>
 #import <dlfcn.h>

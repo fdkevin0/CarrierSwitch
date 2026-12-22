@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile and run the Foundation-level file engine tests with the macOS SDK.
+# Compile and run the Swift file engine + ObjC primitive tests with the macOS SDK.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -8,18 +8,28 @@ OUT="$ROOT/.build/host-tests"
 mkdir -p "$OUT"
 
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-xcrun --sdk macosx clang \
-    -fobjc-arc -fmodules -fmodules-cache-path="$OUT/module-cache" \
-    -isysroot "$SDK" -Wall -Wextra -Werror \
-    -I"$ROOT/CarrierSwitch/Engine" -I"$ROOT/Vendor/WQAccess" \
-    "$ROOT/CarrierSwitch/Engine/CarrierEngine.m" \
-    "$ROOT/Tests/CarrierEngineTests.m" \
-    "$ROOT/Vendor/WQAccess/WQAccess.m" \
-    "$ROOT/Vendor/WQAccess/WQHotdog.m" \
-    "$ROOT/Vendor/WQAccess/WQLocalization.m" \
-    "$ROOT/Vendor/WQAccess/WQCore.m" \
-    "$ROOT/Vendor/WQAccess/WQLaunchServices.m" \
-    -framework Foundation -lsqlite3 \
+CLANG_FLAGS=(
+    -fobjc-arc -fmodules -fmodules-cache-path="$OUT/module-cache"
+    -isysroot "$SDK" -Wall -Wextra -Werror
+    -I"$ROOT/CarrierSwitch/Engine" -I"$ROOT/Vendor/WQAccess"
+)
+
+xcrun --sdk macosx clang "${CLANG_FLAGS[@]}" -c "$ROOT/CarrierSwitch/Engine/CarrierTelephony.m" -o "$OUT/CarrierTelephony.o"
+xcrun --sdk macosx clang "${CLANG_FLAGS[@]}" -c "$ROOT/Vendor/WQAccess/WQAccess.m" -o "$OUT/WQAccess.o"
+xcrun --sdk macosx clang "${CLANG_FLAGS[@]}" -c "$ROOT/Vendor/WQAccess/WQHotdog.m" -o "$OUT/WQHotdog.o"
+
+xcrun --sdk macosx swiftc \
+    -sdk "$SDK" \
+    -parse-as-library \
+    -import-objc-header "$ROOT/CarrierSwitch/CarrierSwitch-Bridging-Header.h" \
+    -I "$ROOT/CarrierSwitch/Engine" \
+    -I "$ROOT/Vendor/WQAccess" \
+    "$ROOT/CarrierSwitch/Engine/CarrierEngine.swift" \
+    "$ROOT/Tests/CarrierEngineTests.swift" \
+    "$OUT/CarrierTelephony.o" \
+    "$OUT/WQAccess.o" \
+    "$OUT/WQHotdog.o" \
+    -framework Foundation \
     -o "$OUT/CarrierEngineTests"
 
 "$OUT/CarrierEngineTests"

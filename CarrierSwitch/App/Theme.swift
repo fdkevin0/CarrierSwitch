@@ -13,24 +13,29 @@ extension Color {
     }
 
     private static func dynamic(light: UIColor, dark: UIColor) -> Color {
-        Color(UIColor { traits in
-            traits.userInterfaceStyle == .dark ? dark : light
-        })
+        Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
     }
 
-    static let csBackground = dynamic(light: UIColor(red: 0.953, green: 0.965, blue: 0.988, alpha: 1),
-                                      dark: UIColor(red: 0.041, green: 0.052, blue: 0.071, alpha: 1))
-    static let csCard = dynamic(light: UIColor.white,
-                                dark: UIColor(red: 0.087, green: 0.104, blue: 0.132, alpha: 1))
-    static let csCardStroke = dynamic(light: UIColor.black.withAlphaComponent(0.055),
-                                      dark: UIColor.white.withAlphaComponent(0.07))
-    static let csMuted = dynamic(light: UIColor(red: 0.38, green: 0.41, blue: 0.48, alpha: 1),
-                                 dark: UIColor(red: 0.61, green: 0.65, blue: 0.73, alpha: 1))
+    static let csBackground = dynamic(
+        light: UIColor(red: 0.953, green: 0.965, blue: 0.988, alpha: 1),
+        dark: UIColor(red: 0.041, green: 0.052, blue: 0.071, alpha: 1)
+    )
+    static let csCard = dynamic(
+        light: .white,
+        dark: UIColor(red: 0.087, green: 0.104, blue: 0.132, alpha: 1)
+    )
+    static let csCardStroke = dynamic(
+        light: UIColor.black.withAlphaComponent(0.055),
+        dark: UIColor.white.withAlphaComponent(0.07)
+    )
+    static let csMuted = dynamic(
+        light: UIColor(red: 0.38, green: 0.41, blue: 0.48, alpha: 1),
+        dark: UIColor(red: 0.61, green: 0.65, blue: 0.73, alpha: 1)
+    )
     static let csAccent = Color(red: 0.13, green: 0.42, blue: 0.96)
     static let csTeal = Color(red: 0.04, green: 0.65, blue: 0.64)
     static let csOrange = Color(red: 0.92, green: 0.52, blue: 0.13)
     static let csGreen = Color(red: 0.10, green: 0.69, blue: 0.42)
-    static let csPurple = Color(red: 0.43, green: 0.31, blue: 0.90)
 }
 
 struct AppBackground: View {
@@ -68,16 +73,42 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(Color.csCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(Color.csCardStroke, lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.045),
-                    radius: 18, x: 0, y: 8)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.csCard))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.csCardStroke, lineWidth: 1))
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.045), radius: 18, x: 0, y: 8)
+    }
+}
+
+struct IconBadge: View {
+    let systemName: String
+    let color: Color
+    var size: CGFloat = 38
+    var iconSize: CGFloat = 16
+    var cornerRadius: CGFloat = 11
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(color.opacity(0.12))
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundColor(color)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct TagPill: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundColor(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(0.12)))
     }
 }
 
@@ -107,17 +138,12 @@ struct SectionHeading: View {
 
 struct StatusDot: View {
     let color: Color
+
     var body: some View {
         Circle()
             .fill(color)
             .frame(width: 7, height: 7)
             .overlay(Circle().stroke(color.opacity(0.25), lineWidth: 4).padding(-3))
-    }
-}
-
-extension View {
-    func csPressable() -> some View {
-        buttonStyle(CSPlainButtonStyle())
     }
 }
 
