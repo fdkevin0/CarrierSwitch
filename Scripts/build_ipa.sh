@@ -20,10 +20,6 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/CarrierSwitch-ipa-stage.XXXXXX")
 cleanup() { rm -rf -- "$STAGE"; }
 trap cleanup EXIT
 
-if command -v xcodegen >/dev/null 2>&1; then
-    xcodegen generate >/dev/null
-fi
-
 mkdir -p "$ROOT/.build" "$DIST"
 
 echo "› Building Release (arm64)..."

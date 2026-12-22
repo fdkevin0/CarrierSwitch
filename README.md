@@ -166,22 +166,17 @@ App 内嵌的是 WQ Files 的两套访问层，不是只留了名字。标准版
 
 ## 从源码构建
 
-需要 Xcode 27.x、XcodeGen 和 Python 3 + Pillow（仅重新生成图标时需要）。
+需要 Xcode 27.x（工程文件 `CarrierSwitch.xcodeproj` 由 `xcrun xcodeproj` 生成并随仓库维护，不再依赖 XcodeGen）。
 
 ```bash
 cd CarrierSwitch
-xcodegen generate
 ./Scripts/test_host.sh
 ./Scripts/build_ipa.sh
 ```
 
-`build_ipa.sh` 会生成 `dist/CarrierSwitch.ipa`、`dist/CarrierSwitch-hotd0g-only.ipa`、`dist/CarrierSwitch-trollstore.tipa`。重新生成图标：
+`build_ipa.sh` 会生成 `dist/CarrierSwitch.ipa`、`dist/CarrierSwitch-hotd0g-only.ipa`、`dist/CarrierSwitch-trollstore.tipa`。
 
-```bash
-/path/to/python3 Scripts/make_icon.py
-```
-
-`project.yml` 已包含 macOS 26+ 上 Swift 宏插件在 `swift-plugin-server` 里报 “malformed response” 的已知构建变通：`-Xfrontend -disable-sandbox`。它只影响编译期宏插件，不影响 App 的沙盒或运行时权限。
+`CarrierSwitch.xcodeproj` 已包含 macOS 26+ 上 Swift 宏插件在 `swift-plugin-server` 里报 “malformed response” 的已知构建变通：`-Xfrontend -disable-sandbox`。它只影响编译期宏插件，不影响 App 的沙盒或运行时权限。
 
 UI 测试需要一台已启动的模拟器：
 
