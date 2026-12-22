@@ -5,8 +5,8 @@ CarrierSwitch's file-access layer is a subset of **WQ Files** (also called Worse
 - Project: <https://github.com/kolbicz/WQFiles>
 - Version used: 0.9.75, commit `a5fb9c70839e4774e9614929529cb3bad83ba60e` (2026-12-19)
 - Copyright/credit: WQ Files and its contributors; see the upstream README for the full credits.
-- License: GNU General Public License v3.0 or later — full text is in [`LICENSE`](LICENSE) and [`Vendor/WQAccess/LICENSE`](Vendor/WQAccess/LICENSE).
-- Trimmed grant-primitive subset derived from: `WQAccess.h/m`, `WQAccessSafety.h`, `WQHotdog.h/m` (trimmed to `worse_query` + `hotd0g` sandbox-grant primitives and logging; unused file-browser, LaunchServices, localization, and scan-journal modules removed).
+- License: GNU General Public License v3.0 or later — full text is in [`LICENSE`](LICENSE) and [`Packages/WQAccess/LICENSE`](Packages/WQAccess/LICENSE).
+- Packaged locally as a Swift Package in `Packages/WQAccess/` (see [`Packages/WQAccess/UPSTREAM.md`](Packages/WQAccess/UPSTREAM.md)), trimmed from `WQAccess.h/m`, `WQAccessSafety.h`, `WQHotdog.h/m` to `worse_query` + `hotd0g` sandbox-grant primitives and logging; unused file-browser, LaunchServices, localization, and scan-journal modules removed.
 
 The copied layer itself credits these upstream sandbox-access projects, both GPL-3.0-or-later:
 

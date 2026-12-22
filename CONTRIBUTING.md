@@ -11,11 +11,11 @@
 
 ## 本地验证
 
-需要 Xcode 27.x 和 XcodeGen。
+需要 Xcode 27.x（工程文件 `CarrierSwitch.xcodeproj` 由 `xcrun xcodeproj` 维护，不依赖 XcodeGen）。
 
 ```bash
-xcodegen generate
-./Scripts/test_host.sh
+swift test --package-path Packages/WQAccess
+xcodebuild test -project CarrierSwitch.xcodeproj -scheme CarrierSwitchTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 ```
 
 UI 测试需要已启动的模拟器：
@@ -28,7 +28,7 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-如果修改了文件引擎或锁定逻辑，请同时补充主机测试。若修改了界面，请检查 `Docs/` 中的截图是否需要更新。
+如果修改了文件引擎或状态机逻辑，请同步补充 `Tests/EngineTests/` 单元测试；若修改了界面，请检查 `Docs/` 中的截图是否需要更新。
 
 ## 不要提交
 
@@ -40,6 +40,6 @@ xcodebuild test \
 ## 合规
 
 - 本项目以 GPL-3.0-or-later 发布，提交即表示同意以相同许可证发布。
-- `Vendor/WQAccess/` 是 WQ Files 的 GPL 访问层子集；改动时保留其版权声明并更新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- `Packages/WQAccess/` 是 WQ Files 的 GPL 访问层子集；改动时保留其版权声明并更新 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [Packages/WQAccess/UPSTREAM.md](Packages/WQAccess/UPSTREAM.md)。
 - 不要加入绕过激活锁、监管限制、锁机或付费网络限制的功能。
 - 保持小范围提交，说明测试结果与可能影响。
