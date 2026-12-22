@@ -5,6 +5,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import "WQHotdog.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

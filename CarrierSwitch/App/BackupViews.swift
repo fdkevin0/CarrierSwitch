@@ -81,6 +81,11 @@ struct AllBackupsView: View {
                 List {
                     Section {
                         ForEach(model.backups) { backupRow($0) }
+                            .onDelete { offsets in
+                                if let index = offsets.first, model.backups.indices.contains(index) {
+                                    activeAlert = .delete(model.backups[index])
+                                }
+                            }
                     } footer: {
                         Text("Only the latest automatic backup is kept per slot. Manual backups are never removed automatically.")
                     }
@@ -101,6 +106,14 @@ struct AllBackupsView: View {
         }
         .navigationTitle("All Backups")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !model.backups.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    EditButton()
+                        .disabled(model.isWorking)
+                }
+            }
+        }
         .alert(activeAlert?.title ?? "",
                isPresented: Binding(get: { activeAlert != nil }, set: { if !$0 { activeAlert = nil } }),
                presenting: activeAlert) { alert in
@@ -162,9 +175,18 @@ struct AllBackupsView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", role: .destructive) {
+        .contextMenu {
+            Button {
+                activeAlert = .restore(item, restoreMode)
+            } label: {
+                Label("Restore", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(model.isWorking)
+
+            Button(role: .destructive) {
                 activeAlert = .delete(item)
+            } label: {
+                Label("Delete", systemImage: "trash")
             }
             .disabled(model.isWorking)
         }

@@ -1,10 +1,13 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+import WQAccess
 
 struct DiagnosticsView: View {
     @EnvironmentObject private var model: CarrierSwitchModel
     @State private var copied = false
     @State private var logTail = ""
+    @State private var showFolderPicker = false
 
     var body: some View {
         Form {
@@ -42,7 +45,7 @@ struct DiagnosticsView: View {
 
                 if model.status?.accessReady != true {
                     Button {
-                        model.showFolderPicker = true
+                        showFolderPicker = true
                     } label: {
                         Label("Choose Folder…", systemImage: "folder")
                     }
@@ -77,5 +80,15 @@ struct DiagnosticsView: View {
             }
         }
         .onAppear { logTail = String(wq_log_text().suffix(6500)) }
+        .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first { model.setCarrierFolder(url) }
+            case .failure(let error) where (error as NSError).code != NSUserCancelledError:
+                model.alert = ModelAlert(title: String(localized: "Unable to Open Folder Picker"),
+                                         message: error.localizedDescription)
+            default: break
+            }
+        }
     }
 }

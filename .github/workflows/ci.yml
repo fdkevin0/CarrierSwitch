@@ -9,15 +9,26 @@ permissions:
   contents: read
 
 jobs:
-  unit-tests:
-    name: Host unit tests
+  tests:
+    name: Build & Test
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run CarrierSwitchTests
+      - name: Run WQAccess package tests
+        run: swift test --package-path Packages/WQAccess
+      - name: Run host unit tests
         run: >
           xcodebuild test
           -project CarrierSwitch.xcodeproj
           -scheme CarrierSwitchTests
           -destination 'platform=macOS'
+          CODE_SIGNING_ALLOWED=NO
+      - name: Build iOS app (generic arm64)
+        run: >
+          xcodebuild build
+          -project CarrierSwitch.xcodeproj
+          -scheme CarrierSwitch
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
           CODE_SIGNING_ALLOWED=NO

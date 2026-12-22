@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh-Hans</string>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>CarrierSwitch</string>
 	<key>CFBundleExecutable</key>
@@ -33,6 +33,7 @@
 	<true/>
 	<key>UIRequiresFullScreen</key>
 	<true/>
+	<!-- Kept enabled so hotd0g can discover an automatic LocalStorage carrier under On My iPhone. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchScreen</key>

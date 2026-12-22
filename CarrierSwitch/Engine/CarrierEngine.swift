@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import WQAccess
 
 enum CarrierPaths {
     static let bundleLinks = "/private/var/mobile/Library/Carrier Bundles/BundleLinks"
@@ -153,22 +154,19 @@ enum CarrierEngine {
         backupName: String,
         lockDirectory: Bool
     ) -> OperationResult {
-        if let invalid = targets.first(where: { !isValidPath($0) }) {
-            let before = inspect(directoryPath: directoryPath, linkName: isValidLink(linkName) ? linkName : CarrierPaths.carrier1)
-            return OperationResult(ok: false, error: isValidLink(linkName) ? .invalidPath(invalid) : .invalidLinkName(linkName), status: before)
-        }
+        var resolvedTarget: (path: String?, unverified: Bool, reason: String) = (nil, false, "")
         return mutate(directoryPath: directoryPath, linkName: linkName, validate: { dir, before in
+            if let invalid = targets.first(where: { !isValidPath($0) }) { return .invalidPath(invalid) }
             guard isValidBackupName(backupName), backupName.hasPrefix(linkName + ".") else { return .invalidBackupName(backupName) }
             guard before.linkKind != .missing else { return .linkMissing(linkName) }
             guard before.linkKind == .symbolicLink, let old = before.linkTarget, !old.isEmpty else { return .linkNotSymlink(linkName) }
             if statNoFollow((dir as NSString).appendingPathComponent(backupName)) != nil { return .backupExists(backupName) }
-            guard resolveCandidates(targets).path != nil else { return .targetMissing(targets.joined(separator: "\n")) }
+            resolvedTarget = resolveCandidates(targets)
+            guard resolvedTarget.path != nil else { return .targetMissing(targets.joined(separator: "\n")) }
             return nil
         }) { dir, dirfd, before, result, finalMode in
-            let resolved = resolveCandidates(targets)
-            guard let target = resolved.path else { result.error = .targetMissing(targets.joined(separator: "\n")); return false }
-            let targetKnown = statNoFollow(target) != nil
-            if !targetKnown { result.warnings.append(.unverifiedTarget(errText(errno))) }
+            guard let target = resolvedTarget.path else { result.error = .targetMissing(targets.joined(separator: "\n")); return false }
+            if resolvedTarget.unverified { result.warnings.append(.unverifiedTarget(resolvedTarget.reason)) }
 
             result.backupName = backupName
             result.previousTarget = before.linkTarget
@@ -381,9 +379,21 @@ enum CarrierEngine {
         if ok {
             let writable = wasLocked ? ((originalMode & 0o777) | UInt32(S_IWUSR)) : (originalMode & 0o777)
             if finalMode != writable {
-                let err = chmodDir(dir, mode: finalMode)
-                if err != 0 {
-                    result.warnings.append(isModeLocked(finalMode) ? .lockFailed(errText(err)) : .modeRestoreFailed(errText(err)))
+                // Verify chmod works on this route before removing write bits, so
+                // a sandbox that allows locking cannot strand the user in 0555.
+                if isModeLocked(finalMode), !wasLocked {
+                    let probeErr = chmodDir(dir, mode: writable)
+                    if probeErr != 0 {
+                        result.warnings.append(.lockFailed(errText(probeErr)))
+                    } else {
+                        let err = chmodDir(dir, mode: finalMode)
+                        if err != 0 { result.warnings.append(.lockFailed(errText(err))) }
+                    }
+                } else {
+                    let err = chmodDir(dir, mode: finalMode)
+                    if err != 0 {
+                        result.warnings.append(isModeLocked(finalMode) ? .lockFailed(errText(err)) : .modeRestoreFailed(errText(err)))
+                    }
                 }
             }
         } else if wasLocked {
@@ -428,16 +438,20 @@ enum CarrierEngine {
         }
     }
 
-    private static func resolveCandidates(_ candidates: [String]) -> (path: String?, unverified: Bool) {
+    private static func resolveCandidates(_ candidates: [String]) -> (path: String?, unverified: Bool, reason: String) {
         let valid = candidates.filter(isValidPath)
-        if let found = valid.first(where: { statNoFollow($0) != nil }) { return (found, false) }
-        guard let first = valid.first else { return (nil, false) }
+        var lastErr: Int32 = 0
+        for candidate in valid {
+            if statNoFollow(candidate) != nil { return (candidate, false, "") }
+            lastErr = errno
+        }
+        guard let first = valid.first else { return (nil, false, "") }
         let parent = (first as NSString).deletingLastPathComponent
         if let entries = listDir(parent).map(Set.init) {
-            return (valid.first(where: { entries.contains(($0 as NSString).lastPathComponent) }), true)
+            return (valid.first(where: { entries.contains(($0 as NSString).lastPathComponent) }), true, errText(lastErr))
         }
-        if statNoFollow(parent) == nil && errno == ENOENT { return (nil, false) }
-        return (first, true)
+        if statNoFollow(parent) == nil && errno == ENOENT { return (nil, false, "") }
+        return (first, true, errText(lastErr))
     }
 
     private static func uniqueReplacementName(_ dirfd: Int32, _ link: String) -> String {

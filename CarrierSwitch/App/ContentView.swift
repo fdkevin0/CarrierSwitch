@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var model: CarrierSwitchModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSwitchConfirmation = false
+    @State private var showFolderPicker = false
 
     var body: some View {
         NavigationStack {
@@ -52,7 +53,7 @@ struct ContentView: View {
                 }
             }
         }
-        .fileImporter(isPresented: $model.showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 if let url = urls.first { model.setCarrierFolder(url) }
@@ -96,10 +97,15 @@ struct ContentView: View {
                 }
                 .accessibilityIdentifier("symlink-row")
                 LabeledContent("Directory") {
-                    Text(status.directoryLocked
-                         ? String(localized: "Locked (\(status.directoryModeString))")
-                         : String(localized: "Writable (\(status.directoryModeString))"))
-                        .foregroundStyle(status.directoryLocked ? Color.orange : Color.secondary)
+                    if !status.accessReady {
+                        Text("Unavailable")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(status.directoryLocked
+                             ? String(localized: "Locked (\(status.directoryModeString))")
+                             : String(localized: "Writable (\(status.directoryModeString))"))
+                            .foregroundStyle(status.directoryLocked ? Color.orange : Color.secondary)
+                    }
                 }
             } else {
                 LabeledContent("Current") {
@@ -122,21 +128,10 @@ struct ContentView: View {
 
     private var accessSection: some View {
         Section {
-            VStack(alignment: .leading) {
-                Label(model.accessBannerTitle, systemImage: "exclamationmark.triangle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.orange)
-                Text(model.accessBannerMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if let error = model.statusAccessErrorText {
-                    Text(error)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-            }
+            Label(model.accessBannerTitle, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
 
-            Button { model.showFolderPicker = true } label: {
+            Button { showFolderPicker = true } label: {
                 Label("Choose Folder…", systemImage: "folder")
             }
 
@@ -144,6 +139,16 @@ struct ContentView: View {
                 Label(model.isRefreshing ? "Checking…" : "Retry", systemImage: "arrow.clockwise")
             }
             .disabled(model.isRefreshing)
+        } footer: {
+            VStack(alignment: .leading) {
+                Text(model.accessBannerMessage)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error = model.statusAccessErrorText {
+                    Text(error)
+                        .font(.caption.monospaced())
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
