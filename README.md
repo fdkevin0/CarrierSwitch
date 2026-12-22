@@ -170,7 +170,7 @@ App 内嵌的是 WQ Files 的两套访问层，不是只留了名字。标准版
 
 ```bash
 cd CarrierSwitch
-./Scripts/test_host.sh
+xcodebuild test -project CarrierSwitch.xcodeproj -scheme CarrierSwitchTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 ./Scripts/build_ipa.sh
 ```
 

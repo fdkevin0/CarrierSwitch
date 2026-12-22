@@ -9,10 +9,15 @@ permissions:
   contents: read
 
 jobs:
-  host-tests:
-    name: Host engine tests
+  unit-tests:
+    name: Host unit tests
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run host tests
-        run: bash Scripts/test_host.sh
+      - name: Run CarrierSwitchTests
+        run: >
+          xcodebuild test
+          -project CarrierSwitch.xcodeproj
+          -scheme CarrierSwitchTests
+          -destination 'platform=macOS'
+          CODE_SIGNING_ALLOWED=NO

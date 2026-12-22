@@ -17,6 +17,7 @@
       "children": [
         { "path": "<PRODUCTS>/CarrierSwitch.app", "id": "4D61DE9530DB13A700FF6578", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/CarrierSwitchUITests.xctest", "id": "4D7A0CA930DB13AA004F2CB3", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/CarrierSwitchTests.xctest", "id": "4D3925EC30DB179F0053C91E", "type": "wrapper.cfbundle", "index": false },
       ],
     }, {
       "kind": "folder",
@@ -37,6 +38,7 @@
       "path": "Vendor/WQAccess",
       "target-membership": [
         "CarrierSwitch",
+        "CarrierSwitchTests",
       ],
       "membership-exceptions": [
         {
@@ -48,6 +50,8 @@
       ],
     },
     { "kind": "folder", "path": "Tests/UITests", "target-membership": [ "CarrierSwitchUITests" ] },
+    { "kind": "folder", "path": "Tests/EngineTests", "target-membership": [ "CarrierSwitchTests" ] },
+    { "kind": "folder", "path": "CarrierSwitch/Engine", "target-membership": [ "CarrierSwitchTests" ] },
   ],
   "targets": [
     {
@@ -105,10 +109,37 @@
         "SDKROOT": "iphoneos",
         "TEST_TARGET_NAME": "CarrierSwitch",
       },
+    }, {
+      "name": "CarrierSwitchTests",
+      "id": "4D3925EB30DB179F0053C91E",
+      "product": "Products/CarrierSwitchTests.xctest",
+      "product-type": "bundle.unit-test",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+      ],
+      "build-settings": {
+        "CODE_SIGN_STYLE": "Manual",
+        "DEVELOPMENT_TEAM": "",
+        "GCC_TREAT_WARNINGS_AS_ERRORS": "YES",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "HEADER_SEARCH_PATHS": [
+          "$(SRCROOT)/CarrierSwitch/Engine",
+          "$(SRCROOT)/Vendor/WQAccess",
+        ],
+        "MACOSX_DEPLOYMENT_TARGET": "13.0",
+        "OTHER_SWIFT_FLAGS": "-Xfrontend -disable-sandbox",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.aaron.carrierswitch.tests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "PROVISIONING_PROFILE_SPECIFIER": "",
+        "SDKROOT": "macosx",
+        "SWIFT_OBJC_BRIDGING_HEADER": "CarrierSwitch/CarrierSwitch-Bridging-Header.h",
+      },
     },
   ],
   "build-settings": {
     "CLANG_ENABLE_MODULES": "YES",
+    "CLANG_ENABLE_OBJC_ARC": "YES",
     "CODE_SIGN_STYLE": "Manual",
     "CURRENT_PROJECT_VERSION": "10",
     "DEVELOPMENT_TEAM": "",

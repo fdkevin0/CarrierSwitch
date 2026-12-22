@@ -9,7 +9,7 @@
 | `CarrierSwitch/Engine/CarrierEngine.swift` | 纯 Swift POSIX 符号链接事务引擎（检查、切换、回滚、恢复、删备份、目录权限） |
 | `CarrierSwitch/Engine/CarrierTelephony.{h,m}` | CoreTelephony 私有订阅/描述符探测，查当前蜂窝数据槽位 |
 | `Vendor/WQAccess/` | 精简后的 WQ Files 沙盒授权原语（仅保留 `worse_query` + `hotd0g` grant 与日志） |
-| `Tests/CarrierEngineTests.swift` | 真实符号链接/目录权限的 Swift 主机引擎测试 |
+| `Tests/EngineTests/` | 真实符号链接/目录权限的 macOS `CarrierSwitchTests` 单元测试（XCTest） |
 | `Tests/UITests/` | 挂载临时目录运行真实 `CarrierEngine` 的 SwiftUI XCUITest |
 
 ## 读写与并发模型
@@ -42,5 +42,5 @@
 
 ## 测试边界
 
-- 主机测试（`Scripts/test_host.sh`）直接测试真实符号链接、目录权限、候选解析、自动清理、删备份与 CoreTelephony 烟雾测试。
+- 单元测试（`xcodebuild test -scheme CarrierSwitchTests -destination 'platform=macOS'`）直接测试真实符号链接、目录权限、候选解析、自动清理、删备份与 CoreTelephony 烟雾测试。
 - XCUITest 在 `#if DEBUG` 下为 App 注入临时目录里的真实符号链接夹具，完整跑通 SwiftUI → `CarrierSwitchModel` → `CarrierEngine` 真实链路。
