@@ -3,35 +3,21 @@ import UIKit
 
 extension Color {
     init(hex: UInt32, alpha: Double = 1) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xff) / 255,
-            green: Double((hex >> 8) & 0xff) / 255,
-            blue: Double(hex & 0xff) / 255,
-            opacity: alpha
-        )
+        self.init(.sRGB, red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
+                  blue: Double(hex & 0xff) / 255, opacity: alpha)
     }
 
     private static func dynamic(light: UIColor, dark: UIColor) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
     }
 
-    static let csBackground = dynamic(
-        light: UIColor(red: 0.953, green: 0.965, blue: 0.988, alpha: 1),
-        dark: UIColor(red: 0.041, green: 0.052, blue: 0.071, alpha: 1)
-    )
-    static let csCard = dynamic(
-        light: .white,
-        dark: UIColor(red: 0.087, green: 0.104, blue: 0.132, alpha: 1)
-    )
-    static let csCardStroke = dynamic(
-        light: UIColor.black.withAlphaComponent(0.055),
-        dark: UIColor.white.withAlphaComponent(0.07)
-    )
-    static let csMuted = dynamic(
-        light: UIColor(red: 0.38, green: 0.41, blue: 0.48, alpha: 1),
-        dark: UIColor(red: 0.61, green: 0.65, blue: 0.73, alpha: 1)
-    )
+    static let csBackground = dynamic(light: UIColor(red: 0.953, green: 0.965, blue: 0.988, alpha: 1),
+                                      dark: UIColor(red: 0.041, green: 0.052, blue: 0.071, alpha: 1))
+    static let csCard = dynamic(light: .white, dark: UIColor(red: 0.087, green: 0.104, blue: 0.132, alpha: 1))
+    static let csCardStroke = dynamic(light: UIColor.black.withAlphaComponent(0.055),
+                                      dark: UIColor.white.withAlphaComponent(0.07))
+    static let csMuted = dynamic(light: UIColor(red: 0.38, green: 0.41, blue: 0.48, alpha: 1),
+                                 dark: UIColor(red: 0.61, green: 0.65, blue: 0.73, alpha: 1))
     static let csAccent = Color(red: 0.13, green: 0.42, blue: 0.96)
     static let csTeal = Color(red: 0.04, green: 0.65, blue: 0.64)
     static let csOrange = Color(red: 0.92, green: 0.52, blue: 0.13)
@@ -44,16 +30,8 @@ struct AppBackground: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.csBackground.ignoresSafeArea()
-            Circle()
-                .fill(Color.csAccent.opacity(colorScheme == .dark ? 0.16 : 0.11))
-                .frame(width: 390, height: 390)
-                .blur(radius: 72)
-                .offset(x: 155, y: -210)
-            Circle()
-                .fill(Color.csTeal.opacity(colorScheme == .dark ? 0.10 : 0.08))
-                .frame(width: 300, height: 300)
-                .blur(radius: 68)
-                .offset(x: -190, y: 40)
+            Circle().fill(Color.csAccent.opacity(colorScheme == .dark ? 0.16 : 0.11)).frame(width: 390, height: 390).blur(radius: 72).offset(x: 155, y: -210)
+            Circle().fill(Color.csTeal.opacity(colorScheme == .dark ? 0.10 : 0.08)).frame(width: 300, height: 300).blur(radius: 68).offset(x: -190, y: 40)
         }
         .ignoresSafeArea()
     }
@@ -82,17 +60,12 @@ struct Card<Content: View>: View {
 struct IconBadge: View {
     let systemName: String
     let color: Color
-    var size: CGFloat = 38
-    var iconSize: CGFloat = 16
-    var cornerRadius: CGFloat = 11
+    var size: CGFloat = 38, iconSize: CGFloat = 16, cornerRadius: CGFloat = 11
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(color.opacity(0.12))
-            Image(systemName: systemName)
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundColor(color)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(color.opacity(0.12))
+            Image(systemName: systemName).font(.system(size: iconSize, weight: .semibold)).foregroundColor(color)
         }
         .frame(width: size, height: size)
     }
@@ -106,31 +79,37 @@ struct TagPill: View {
         Text(text)
             .font(.system(size: 9, weight: .bold))
             .foregroundColor(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 6).padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
+struct CapsuleActionButton: View {
+    let title: String
+    let foreground: Color
+    let background: Color
+    var horizontalPadding: CGFloat = 14
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(foreground)
+            .padding(.horizontal, horizontalPadding).padding(.vertical, 8)
+            .background(Capsule().fill(background))
+            .buttonStyle(CSPlainButtonStyle())
     }
 }
 
 struct SectionHeading: View {
     let title: String
     let subtitle: String?
-
-    init(_ title: String, subtitle: String? = nil) {
-        self.title = title
-        self.subtitle = subtitle
-    }
+    init(_ title: String, subtitle: String? = nil) { self.title = title; self.subtitle = subtitle }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundColor(.primary)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundColor(Color.csMuted)
-            }
+            Text(title).font(.system(size: 20, weight: .bold, design: .rounded)).foregroundColor(.primary)
+            if let subtitle { Text(subtitle).font(.footnote).foregroundColor(.csMuted) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -138,11 +117,8 @@ struct SectionHeading: View {
 
 struct StatusDot: View {
     let color: Color
-
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 7, height: 7)
+        Circle().fill(color).frame(width: 7, height: 7)
             .overlay(Circle().stroke(color.opacity(0.25), lineWidth: 4).padding(-3))
     }
 }

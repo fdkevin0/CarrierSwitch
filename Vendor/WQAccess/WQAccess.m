@@ -40,11 +40,7 @@ WQ_DEFINE_LOCK(wq_recovery_log_lock)
 static NSMutableString *gLog;
 static NSLock *gLogLock;
 static NSUInteger gLogDropped;   // lines removed from the start, under gLogLock
-#ifdef WQ_ACCESS_TESTING
-static const NSUInteger kWQLogMaxLength = 4096;
-#else
 static const NSUInteger kWQLogMaxLength = 1024 * 1024;
-#endif
 
 void wq_log(NSString *format, ...)
 {
@@ -332,6 +328,7 @@ static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt,
     }
 }
 
+static BOOL wq_worse_query_supported_os(void);
 static BOOL wq_system_areas_reachable(void)
 {
     // worse_query reaches System Data, the system groups and the App Groups
@@ -446,7 +443,7 @@ static int64_t wq_query(NSString *target, BOOL altFlags)
     return handle;
 }
 
-BOOL wq_reset_access_cache(NSString **errorText)
+static BOOL wq_reset_access_cache(NSString **errorText)
 {
     NSString *group = wq_app_group();
     NSString *root = wq_group_root(group);
@@ -484,17 +481,9 @@ static NSMutableArray<NSString *> *gGrantOrder;   // oldest first
 // granted again when they are next used.
 static const NSUInteger kMaxGrants = 192;
 
-#ifdef WQ_ACCESS_TESTING
-static void (^wq_test_release_hook)(int64_t handle);
-static int64_t (^wq_test_acquire_hook)(NSString *key);
-#endif
 
 static void wq_release_handle(int64_t handle)
 {
-#ifdef WQ_ACCESS_TESTING
-    void (^releaseHook)(int64_t) = wq_test_release_hook;   // held while it runs
-    if (releaseHook) { releaseHook(handle); return; }
-#endif
     typedef int (*ext_release_fn)(int64_t);
     static ext_release_fn release;
     if (!release) release = (ext_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
@@ -510,9 +499,6 @@ static void wq_release_handle(int64_t handle)
 // rely on it. Order: gGrantAcquireLock, then gGrantLock; never the reverse.
 static NSRecursiveLock *gGrantLock;
 static NSRecursiveLock *gGrantAcquireLock;
-// Bumped by a route change: a grant requested before it is not stored.
-static uint64_t gGrantGeneration;
-
 static void wq_grants_init(void)
 {
     static dispatch_once_t once;
@@ -543,47 +529,6 @@ static BOOL wq_grant_opens(NSString *path)
 
 static BOOL wq_grant_unchecked(NSString *path);
 
-static NSString *const kWQAccessRoutePref = @"WQAccessRoute";
-
-WQAccessRoute wq_access_route(void)
-{
-    NSInteger v = [NSUserDefaults.standardUserDefaults integerForKey:kWQAccessRoutePref];
-    if (v < WQAccessRouteAuto || v > WQAccessRouteWorseQueryOnly) return WQAccessRouteAuto;
-    return (WQAccessRoute)v;
-}
-
-static NSString *wq_access_route_label(WQAccessRoute route)
-{
-    return route == WQAccessRoutePreferHotdog ? @"prefer hotd0g"
-         : route == WQAccessRouteWorseQueryOnly ? @"worse_query only" : @"automatic";
-}
-
-static void wq_grants_clear(void)
-{
-    wq_grants_init();
-    [gGrantLock lock];
-    for (NSNumber *handle in gGrants.allValues) wq_release_handle(handle.longLongValue);
-    [gGrants removeAllObjects];
-    [gGrantOrder removeAllObjects];
-    gGrantGeneration++;
-    [gGrantLock unlock];
-}
-
-void wq_set_access_route(WQAccessRoute route)
-{
-    BOOL changed = route != wq_access_route();
-    [NSUserDefaults.standardUserDefaults setInteger:route forKey:kWQAccessRoutePref];
-    wq_log(@"grant: access route set to %@", wq_access_route_label(route));
-    if (!changed) return;
-    // What the other route granted or listed must not answer for this one:
-    // folders opened before kept working through the old route's handles, so
-    // a comparison of the two routes was wrong until the app was restarted.
-    // A request running now finishes under the old route: the generation
-    // keeps its grant out of the cache.
-    wq_grants_clear();
-    wq_hotdog_reset();
-}
-
 // A consumed hotd0g token, kept only when it really opens the target.
 static int64_t wq_hotdog_grant_handle(NSString *key)
 {
@@ -595,23 +540,6 @@ static int64_t wq_hotdog_grant_handle(NSString *key)
     return handle;
 }
 
-#ifdef WQ_ACCESS_TESTING
-// Tests override the platform answer so one build can exercise both routes.
-// Default "available" keeps every older scan fixture on its original path.
-static int wq_test_worse_query_available_override = 1;
-static NSArray<NSString *> *(^wq_test_hotdog_enumerator)(NSString *);
-static BOOL (^wq_test_grant_hook)(NSString *path);
-
-void wq_test_set_worse_query_available(BOOL available)
-{
-    wq_test_worse_query_available_override = available ? 1 : 0;
-}
-
-void wq_test_set_hotdog_enumerator(NSArray<NSString *> *(^enumerator)(NSString *))
-{
-    wq_test_hotdog_enumerator = [enumerator copy];
-}
-#endif
 
 // Whether worse_query can work here at all. It does not exist before iOS 26,
 // needs an App Group for its token cache, and Apple patched it in iOS 27.3
@@ -619,26 +547,17 @@ void wq_test_set_hotdog_enumerator(NSArray<NSString *> *(^enumerator)(NSString *
 // would find folders it cannot open.
 BOOL wq_worse_query_available(void)
 {
-#ifdef WQ_ACCESS_TESTING
-    if (wq_test_worse_query_available_override >= 0)
-        return wq_test_worse_query_available_override == 1;
-#endif
     if (!wq_worse_query_supported_os()) return NO;
     return wq_app_group() != nil;
 }
 
-BOOL wq_worse_query_supported_os(void)
+static BOOL wq_worse_query_supported_os(void)
 {
-#ifdef WQ_ACCESS_TESTING
-    if (wq_test_worse_query_available_override >= 0)
-        return wq_test_worse_query_available_override == 1;
-#endif
     if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) {
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             NSString *version = NSProcessInfo.processInfo.operatingSystemVersionString ?: @"older iOS";
-            wq_log(@"grant: %@ is below iOS 26, where worse_query does not exist; only hotd0g is used (selected route: %@)",
-                   version, wq_access_route_label(wq_access_route()));
+            wq_log(@"grant: %@ is below iOS 26, where worse_query does not exist; only hotd0g is used", version);
         });
         return NO;
     }
@@ -659,13 +578,6 @@ BOOL wq_worse_query_supported_os(void)
 BOOL wq_grant(NSString *path)
 {
     int saved = errno;
-#ifdef WQ_ACCESS_TESTING
-    if (wq_test_grant_hook) {
-        BOOL granted = wq_test_grant_hook(path);
-        errno = saved;
-        return granted;
-    }
-#endif
     BOOL granted = wq_grant_unchecked(path);
     errno = saved;
     return granted;
@@ -684,7 +596,7 @@ static void wq_grants_make_room(void)
 
 // Whether `key` is granted; a hit becomes the most recently used. Also
 // reports the generation, for a request about to start.
-static BOOL wq_grant_cached(NSString *key, uint64_t *generation)
+static BOOL wq_grant_cached(NSString *key)
 {
     [gGrantLock lock];
     BOOL known = gGrants[key] != nil;
@@ -692,7 +604,6 @@ static BOOL wq_grant_cached(NSString *key, uint64_t *generation)
         [gGrantOrder removeObject:key];   // most recently used goes last
         [gGrantOrder addObject:key];
     }
-    if (generation) *generation = gGrantGeneration;
     [gGrantLock unlock];
     return known;
 }
@@ -700,37 +611,31 @@ static BOOL wq_grant_cached(NSString *key, uint64_t *generation)
 // Stores a new grant, unless the route changed since its request began
 // (then it is released and NO returned). Room is made only now that there
 // is a grant (see wq_grants_make_room).
-static BOOL wq_grant_store(NSString *key, int64_t handle, uint64_t generation)
+static BOOL wq_grant_store(NSString *key, int64_t handle)
 {
     [gGrantLock lock];
-    BOOL current = generation == gGrantGeneration;
-    BOOL duplicate = current && gGrants[key] != nil;
-    if (current && !duplicate) {
+    BOOL duplicate = gGrants[key] != nil;
+    if (!duplicate) {
         wq_grants_make_room();
         gGrants[key] = @(handle);
         [gGrantOrder addObject:key];
     }
     [gGrantLock unlock];
-    if (!current || duplicate) wq_release_handle(handle);
-    return current;
+    if (duplicate) wq_release_handle(handle);
+    return YES;
 }
 
 // Requests access to `key`: a handle, or a negative code. Called with
 // gGrantAcquireLock held, never gGrantLock.
 static int64_t wq_grant_acquire(NSString *key)
 {
-#ifdef WQ_ACCESS_TESTING
-    int64_t (^acquireHook)(NSString *) = wq_test_acquire_hook;   // held while it runs
-    if (acquireHook) return acquireHook(key);
-#endif
     struct stat st;
-    WQAccessRoute route = wq_access_route();
     BOOL worsened = wq_worse_query_available();
     // On iOS 17/18 worse_query is unavailable, so the "worse_query only"
     // preference cannot be honored; hotd0g is the only way to open anything.
     // (Same rule as wq_direct_container_children: the preference only counts
     // where worse_query can work.)
-    BOOL hotdog = wq_hotdog_supports(key) && (!worsened || route != WQAccessRouteWorseQueryOnly);
+    BOOL hotdog = wq_hotdog_supports(key);
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
         int statError = errno;
         int64_t handle = -1;
@@ -747,7 +652,7 @@ static int64_t wq_grant_acquire(NSString *key)
     // On iOS 18/17 (and anywhere worse_query is patched away) hotd0g is the
     // only working route, so try it first and don't spend a query on
     // worse_query. Prefer hotd0g always tries it first.
-    if (hotdog && (route == WQAccessRoutePreferHotdog || !worsened)) {
+    if (hotdog && !worsened) {
         handle = wq_hotdog_grant_handle(key);
         triedHotdog = YES;
     }
@@ -824,25 +729,15 @@ static BOOL wq_grant_unchecked(NSString *path)
 {
     wq_grants_init();
     NSString *key = wq_norm(path);
-    if (wq_grant_cached(key, NULL)) return YES;
-    // A route change while the request ran makes its grant stale: asked
-    // again once, under the new route.
-    for (int attempt = 0; attempt < 2; attempt++) {
-        [gGrantAcquireLock lock];
-        uint64_t generation = 0;
-        // A caller that asked for the same folder may have got it meanwhile.
-        if (wq_grant_cached(key, &generation)) {
-            [gGrantAcquireLock unlock];
-            return YES;
-        }
-        int64_t handle = wq_grant_acquire(key);
-        // Stored before the next request starts, so a caller waiting for
-        // the same folder finds it in the cache.
-        BOOL stored = handle >= 0 && wq_grant_store(key, handle, generation);
+    if (wq_grant_cached(key)) return YES;
+    [gGrantAcquireLock lock];
+    if (wq_grant_cached(key)) {
         [gGrantAcquireLock unlock];
-        if (handle < 0) return NO;   // failures are retried next time
-        if (stored) return YES;
+        return YES;
     }
-    return NO;
+    int64_t handle = wq_grant_acquire(key);
+    BOOL stored = handle >= 0 && wq_grant_store(key, handle);
+    [gGrantAcquireLock unlock];
+    return stored;
 }
 

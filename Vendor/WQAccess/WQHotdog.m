@@ -96,14 +96,6 @@ static BOOL gHDConnected;
 static uint64_t gHDConnectGeneration;
 // Why the last attempt failed, for callers that waited for it.
 static NSString *gHDLastConnectDetail;
-// The service answered the connection test (resolving a bookmark to WQ Files'
-// own temp folder) with EPERM. Seen on iOS 15.8.8 after many grants across
-// launches: it then refuses everything until it is restarted (a device
-// restart does that); a fresh WQ Files launch doesn't help.
-static BOOL gHDServiceRefused;
-// Why siriactionsd refuses WQ Files, when the signature is the reason (see
-// wq_hd_identity_check); nil when it isn't, or not checked yet.
-static NSString *gHDIdentityProblem;
 static BOOL gHDCarrierSearched;
 // The last full carrier search ran to the end and found none; cleared when
 // a carrier is installed and on reset.
@@ -359,43 +351,6 @@ static __attribute__((unused)) NSString *wq_hd_photos_item(NSString *canonical)
     if ([canonical hasPrefix:[kContainersRoot stringByAppendingString:@"/"]])
         return [@"../../../../" stringByAppendingString:[canonical substringFromIndex:kContainersRoot.length + 1]];
     return nil;
-}
-
-// Directory children as full paths. Kept separate so the host fixtures can
-// check that a listing is never returned as bare names (the bug that made
-// every app-container grant fail with "no token" on iOS 18.5).
-// The entries of an open folder, without "." and "..". Names are converted
-// as wq_list_each does; one that can't be (not valid UTF-8) is counted in
-// *skipped, not dropped without a word (review Dec 19). A readdir error is
-// reported in *readError instead of looking like the end of the folder.
-static __attribute__((unused)) NSArray<NSString *> *wq_hd_read_names(DIR *dir, NSUInteger *skipped, int *readError)
-{
-    NSMutableArray<NSString *> *names = [NSMutableArray array];
-    NSFileManager *fm = NSFileManager.defaultManager;
-    *skipped = 0;
-    *readError = 0;
-    for (;;) {
-        errno = 0;
-        struct dirent *entry = readdir(dir);
-        if (!entry) { *readError = errno; break; }
-        if ((entry->d_namlen == 1 && entry->d_name[0] == '.') ||
-            (entry->d_namlen == 2 && entry->d_name[0] == '.' && entry->d_name[1] == '.')) continue;
-        NSString *name = [fm stringWithFileSystemRepresentation:entry->d_name length:entry->d_namlen];
-        if (name.length) [names addObject:name];
-        else (*skipped)++;
-    }
-    return names;
-}
-
-static __attribute__((unused)) NSArray<NSString *> *wq_hd_child_paths(NSString *dir, NSArray<NSString *> *names)
-{
-    NSMutableArray<NSString *> *children = [NSMutableArray arrayWithCapacity:names.count];
-    for (NSString *name in names) {
-        if (!name.length) continue;
-        [children addObject:[dir stringByAppendingPathComponent:name]];
-    }
-    [children sortUsingSelector:@selector(compare:)];
-    return children;
 }
 
 #pragma mark - bookmark blob surgery
@@ -990,12 +945,8 @@ WQHotdogCarrierState wq_hotdog_carrier_state(void)
     [lock unlock];
     NSString *docs = [kLibraryRoot stringByAppendingPathComponent:@"Mobile Documents"];
     BOOL entries = !searchFailed && [[NSFileManager.defaultManager contentsOfDirectoryAtPath:docs error:NULL] count] > 0;
-    return WQHotdogCarrierStateFrom(NO, searchFailed, entries);
-}
-
-BOOL wq_hotdog_has_carrier(void)
-{
-    return wq_hotdog_carrier_state() == WQHotdogCarrierReady;
+    return searchFailed ? WQHotdogCarrierMissing
+                        : (entries ? WQHotdogCarrierUnchecked : WQHotdogCarrierMissing);
 }
 
 void wq_hotdog_reset(void)
@@ -1003,8 +954,6 @@ void wq_hotdog_reset(void)
     NSRecursiveLock *lock = wq_hd_lock();
     [lock lock];
     gHDConnected = NO;
-    gHDServiceRefused = NO;
-    gHDIdentityProblem = nil;
     gHDLastConnectFailure = 0;
     gHDLastCarrierAttempt = 0;
     gCarrierBM = nil;
@@ -1040,12 +989,6 @@ static BOOL wq_hd_bool_entitlement(CFStringRef key)
     BOOL on = (CFGetTypeID(value) == CFBooleanGetTypeID()) && CFBooleanGetValue((CFBooleanRef)value);
     CFRelease(value);
     return on;
-}
-
-BOOL wq_hotdog_entitled(void)
-{
-    return wq_hd_bool_entitlement(CFSTR("com.apple.developer.siri")) ||
-           wq_hd_bool_entitlement(CFSTR("get-task-allow"));
 }
 
 extern CFStringRef SecTaskCopySigningIdentifier(WQHDTaskRef task, CFErrorRef *error);
@@ -1349,8 +1292,6 @@ static BOOL wq_hd_connect_attempt(NSString **outError)
             gHDLastConnectFailure = CFAbsoluteTimeGetCurrent();
             gHDLastConnectDetail = detail;
             gHDConnected = NO;
-            gHDServiceRefused = refused;
-            gHDIdentityProblem = identity;
         }
         [lock unlock];
         return NO;
@@ -1363,9 +1304,7 @@ static BOOL wq_hd_connect_attempt(NSString **outError)
         if (gConnection != conn) replaced = gConnection;
         gConnection = conn;
         gProxy = proxy;
-        gHDServiceRefused = NO;
-        gHDIdentityProblem = nil;
-        gHDConnected = YES;
+                gHDConnected = YES;
         gHDLastConnectFailure = 0;
         gHDLastConnectDetail = nil;
     }
@@ -1476,7 +1415,6 @@ static BOOL wq_hd_resolve_bookmark(NSData *bm, NSString **outPath, NSData **outS
         // 4097: the connection was cut off, i.e. the service isn't running.
         // A timeout alone doesn't say that; the next connection test decides.
         if ([connectionError.domain isEqualToString:NSCocoaErrorDomain] && connectionError.code == 4097)
-            gHDServiceRefused = YES;
         [lock unlock];
         [connection invalidate];
         wq_hd_set_status([@"connection lost: " stringByAppendingString:reason]);
@@ -1703,66 +1641,6 @@ static int64_t wq_hd_try_plain(NSString *canonical, NSString **outError)
     return handle;
 }
 
-NSString *wq_hotdog_identity_problem(void)
-{
-    NSRecursiveLock *lock = wq_hd_lock();
-    [lock lock];
-    NSString *problem = gHDIdentityProblem;
-    [lock unlock];
-    return problem;
-}
-
-BOOL wq_hotdog_service_refused(void)
-{
-    NSRecursiveLock *lock = wq_hd_lock();
-    [lock lock];
-    BOOL refused = gHDServiceRefused;
-    [lock unlock];
-    return refused;
-}
-
-WQHotdogServiceState wq_hotdog_probe_service(NSTimeInterval *seconds, NSString **detail)
-{
-    if (seconds) *seconds = 0;
-    if (detail) *detail = nil;
-    wq_hd_load_frameworks();
-    NSData *selfBM = nil;
-    if (!wq_hd_bookmark_for(NSTemporaryDirectory() ?: NSHomeDirectory(), &selfBM, NULL) || !selfBM.length) {
-        if (detail) *detail = @"could not bookmark the app's own folder";
-        return WQHotdogServiceUnknown;
-    }
-    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-    id connection = nil;
-    NSString *error = nil;
-    NSInteger code = 0;
-    // A connection of its own, closed again: the one grants use is untouched.
-    BOOL ok = wq_hd_probe_connection(NO, selfBM, &connection, NULL, &error, &code);
-    // Not after a timeout: a second three-second wait says nothing new.
-    if (!ok && code != -1001) ok = wq_hd_probe_connection(YES, selfBM, &connection, NULL, &error, &code);
-    if (seconds) *seconds = CFAbsoluteTimeGetCurrent() - start;
-    if (ok) {
-        [(id<WQHDXPCConnection>)connection invalidate];
-        return WQHotdogServiceAnswering;
-    }
-    if (detail) *detail = error;
-    if (code == -1001) return WQHotdogServiceNotAnswering;
-    if ([error hasPrefix:@"NSCocoaErrorDomain"] && (code == 4097 || code == 4099)) return WQHotdogServiceNotRunning;
-    if ([error hasPrefix:@"NSPOSIXErrorDomain"] && code == EPERM) return WQHotdogServiceRefusing;
-    return WQHotdogServiceUnknown;
-}
-
-BOOL wq_hotdog_available(void)
-{
-    NSRecursiveLock *lock = wq_hd_lock();
-    [lock lock];
-    BOOL connected = gHDConnected;
-    [lock unlock];
-    if (connected) return YES;
-    NSString *error = nil;
-    BOOL ok = wq_hd_connect(&error);
-    return ok;
-}
-
 int64_t wq_hotdog_token(NSString *path)
 {
     NSString *canonical = wq_hd_norm(path);
@@ -1825,51 +1703,8 @@ int64_t wq_hotdog_token(NSString *path)
     return handle < 0 ? handle : -4;
 }
 
-NSArray<NSString *> *wq_hotdog_list_dir(NSString *path)
-{
-    NSString *canonical = wq_hd_norm(path);
-    if (!wq_hotdog_supports(canonical)) return nil;
-    int64_t handle = -1;
-    DIR *dir = opendir(canonical.fileSystemRepresentation);
-    if (!dir) {
-        handle = wq_hotdog_token(canonical);
-        if (handle < 0) return nil;
-        dir = opendir(canonical.fileSystemRepresentation);
-        if (!dir) { wq_hd_release(handle); return nil; }
-    }
-    NSUInteger skipped = 0;
-    int readError = 0;
-    NSArray<NSString *> *names = wq_hd_read_names(dir, &skipped, &readError);
-    closedir(dir);
-    if (handle >= 0) wq_hd_release(handle);
-    if (skipped) wq_log(@"hotdog: %lu name(s) in %@ aren't valid UTF-8 and are not listed", (unsigned long)skipped, canonical);
-    if (readError) {
-        // A partial listing would look complete: report it as failed.
-        wq_log(@"hotdog: listing %@ stopped: %s", canonical, strerror(readError));
-        return nil;
-    }
-    return wq_hd_child_paths(canonical, names);
-}
-
-#else   // macOS / simulator: the regression fixtures only exercise the blob code.
-
+#else
 static id wq_hd_take_connection(void) { return nil; }
 static void wq_hd_close_connection(id connection) { (void)connection; }
-
-BOOL wq_hotdog_entitled(void) { return NO; }
-
-BOOL wq_hotdog_available(void) { return NO; }
-BOOL wq_hotdog_service_refused(void) { return gHDServiceRefused; }
-NSString *wq_hotdog_identity_problem(void) { return gHDIdentityProblem; }
-WQHotdogServiceState wq_hotdog_probe_service(NSTimeInterval *seconds, NSString **detail)
-{
-    if (seconds) *seconds = 0;
-    if (detail) *detail = @"not on a device";
-    return WQHotdogServiceUnknown;
-}
-
 int64_t wq_hotdog_token(NSString *path) { (void)path; return -2; }
-
-NSArray<NSString *> *wq_hotdog_list_dir(NSString *path) { (void)path; return nil; }
-
 #endif

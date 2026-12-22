@@ -14,67 +14,40 @@ enum CarrierPaths {
     static let nonPublic = "/System/Library/Carrier Bundles/iPhone/NonPublicNetwork.bundle"
 }
 
-enum LinkKind: Equatable {
-    case missing
-    case symbolicLink
-    case directory
-    case regularFile
-    case other
-}
+enum LinkKind: Equatable { case missing, symbolicLink, directory, regularFile, other }
 
 enum EngineError: Equatable {
-    case invalidPath(String)
-    case invalidLinkName(String)
-    case invalidBackupName(String)
-    case directoryMissing
-    case directoryNotFolder
-    case accessDenied(String)
-    case linkMissing(String)
-    case linkNotSymlink(String)
-    case backupExists(String)
-    case backupNotFound(String)
-    case targetMissing(String)
-    case unlockFailed(String)
-    case backupRenameFailed(String)
-    case symlinkCreateFailed(String)
-    case linkActivateFailed(String)
-    case verifyMismatch(String)
-    case restoreFailed(String)
-    case deleteFailed(deleted: Int, total: Int)
-    case chmodFailed(String)
+    case invalidPath(String), invalidLinkName(String), invalidBackupName(String)
+    case directoryMissing, directoryNotFolder, accessDenied(String)
+    case linkMissing(String), linkNotSymlink(String)
+    case backupExists(String), backupNotFound(String), targetMissing(String)
+    case unlockFailed(String), backupRenameFailed(String), symlinkCreateFailed(String)
+    case linkActivateFailed(String), verifyMismatch(String), restoreFailed(String)
+    case deleteFailed(deleted: Int, total: Int), chmodFailed(String)
 }
 
 enum EngineWarning: Equatable {
-    case unverifiedTarget(String)
-    case pruneSkipped(String)
-    case pruneItemFailed(name: String, reason: String)
-    case lockFailed(String)
-    case modeRestoreFailed(String)
-    case rollbackLinkChanged(String)
-    case rollbackFailed(String)
-    case deleteItemFailed(name: String, reason: String)
+    case unverifiedTarget(String), pruneSkipped(String)
+    case pruneItemFailed(name: String, reason: String), deleteItemFailed(name: String, reason: String)
+    case lockFailed(String), modeRestoreFailed(String)
+    case rollbackLinkChanged(String), rollbackFailed(String)
 }
 
 struct BackupItem: Equatable, Identifiable {
     var id: String { name }
-    let name: String
-    let target: String
+    let name, target: String
     let automatic: Bool
     let savedAt: time_t
 }
 
 struct WorkspaceStatus: Equatable {
-    let directoryPath: String
-    let linkName: String
-    var directoryExists = false
-    var directoryReadable = false
-    var accessReady = false
+    let directoryPath, linkName: String
+    var directoryExists = false, directoryReadable = false, accessReady = false
     var accessError: EngineError?
     var directoryMode: UInt32 = 0
     var linkKind: LinkKind = .missing
     var linkTarget: String?
-    var linkTargetExists = false
-    var linkTargetIsDirectory = false
+    var linkTargetExists = false, linkTargetIsDirectory = false
     var backups: [BackupItem] = []
     var hotdogStatus: String
     var hotdogCarrierState: Int
@@ -89,15 +62,11 @@ struct OperationResult: Equatable {
     var ok: Bool
     var error: EngineError?
     var status: WorkspaceStatus
-    var backupName: String?
-    var previousTarget: String?
-    var resultingTarget: String?
-    var savedCurrentAs: String?
+    var backupName, previousTarget, resultingTarget, savedCurrentAs: String?
     var directoryModeBefore: UInt32 = 0
     var directoryModeAfter: UInt32
     var lockedAfter: Bool
-    var rollbackAttempted = false
-    var rollbackSucceeded = false
+    var rollbackAttempted = false, rollbackSucceeded = false
     var warnings: [EngineWarning] = []
 
     init(ok: Bool, error: EngineError? = nil, status: WorkspaceStatus) {
@@ -110,59 +79,45 @@ struct OperationResult: Equatable {
 }
 
 enum CarrierEngine {
-    static func isModeLocked(_ mode: UInt32) -> Bool {
-        (mode & 0o222) == 0
-    }
-
-    // MARK: - Inspection
+    static func isModeLocked(_ mode: UInt32) -> Bool { (mode & 0o222) == 0 }
 
     static func inspect(directoryPath: String, linkName: String) -> WorkspaceStatus {
-        let directory = canonicalVarPath(directoryPath)
-        var status = baseStatus(directory: directory, linkName: linkName)
-        guard isValidPath(directory) else {
-            status.accessError = .invalidPath(directory)
-            return status
-        }
-        guard isValidLinkName(linkName) else {
-            status.accessError = .invalidLinkName(linkName)
-            return status
-        }
+        let dir = canonicalVar(directoryPath)
+        var status = WorkspaceStatus(
+            directoryPath: dir, linkName: linkName,
+            hotdogStatus: wq_hotdog_status(),
+            hotdogCarrierState: Int(wq_hotdog_carrier_state().rawValue),
+            worseQueryAvailable: wq_worse_query_available(),
+            appGroupIdentifier: wq_app_group()
+        )
+        guard isValidPath(dir) else { status.accessError = .invalidPath(dir); return status }
+        guard isValidLink(linkName) else { status.accessError = .invalidLinkName(linkName); return status }
 
-        guard let dirStat = statNoFollow(directory) else {
-            let err = errno
-            status.accessError = err == ENOENT ? .directoryMissing : .accessDenied(errorText(err))
-            refreshAccessMeta(&status)
-            return status
+        guard let dirStat = statNoFollow(dir) else {
+            status.accessError = errno == ENOENT ? .directoryMissing : .accessDenied(errText(errno))
+            return refreshedMeta(status)
         }
-        guard (dirStat.st_mode & S_IFMT) == S_IFDIR else {
-            status.accessError = .directoryNotFolder
-            return status
-        }
+        guard (dirStat.st_mode & S_IFMT) == S_IFDIR else { status.accessError = .directoryNotFolder; return status }
 
         status.directoryExists = true
         status.directoryMode = UInt32(dirStat.st_mode & 0o7777)
 
-        let listResult = listDirectory(directory)
-        guard case .success(let names) = listResult else {
-            if case .failure(let err) = listResult {
-                status.accessError = .accessDenied(errorText(err.code))
-            }
-            refreshAccessMeta(&status)
-            return status
+        guard let names = listDir(dir) else {
+            status.accessError = .accessDenied(errText(errno))
+            return refreshedMeta(status)
         }
-
         status.accessReady = true
         status.directoryReadable = true
 
-        let linkPath = joinPath(directory, linkName)
-        if let linkStat = statNoFollow(linkPath) {
-            status.linkKind = linkKind(from: linkStat.st_mode)
+        let linkPath = (dir as NSString).appendingPathComponent(linkName)
+        if let st = statNoFollow(linkPath) {
+            status.linkKind = kind(of: st.st_mode)
             if status.linkKind == .symbolicLink {
                 if let target = readLink(linkPath), !target.isEmpty {
                     status.linkTarget = target
-                    if let targetStat = statNoFollow(target) {
+                    if let ts = statNoFollow(target) {
                         status.linkTargetExists = true
-                        status.linkTargetIsDirectory = (targetStat.st_mode & S_IFMT) == S_IFDIR
+                        status.linkTargetIsDirectory = (ts.st_mode & S_IFMT) == S_IFDIR
                     }
                 } else {
                     status.linkKind = .other
@@ -173,29 +128,19 @@ enum CarrierEngine {
         }
 
         let prefix = linkName + "."
-        var backups: [BackupItem] = []
-        for name in names where name.hasPrefix(prefix) && name != linkName {
-            let candidate = joinPath(directory, name)
-            guard let st = statNoFollow(candidate),
-                  (st.st_mode & S_IFMT) == S_IFLNK,
-                  let target = readLink(candidate), !target.isEmpty else { continue }
-            backups.append(BackupItem(
-                name: name,
-                target: target,
-                automatic: isAutomaticBackupName(name, linkName: linkName),
-                savedAt: st.st_ctimespec.tv_sec
-            ))
-        }
-        backups.sort { a, b in
-            if a.savedAt != b.savedAt { return a.savedAt > b.savedAt }
-            return b.name.compare(a.name, options: .numeric) == .orderedAscending
-        }
-        status.backups = backups
-        refreshAccessMeta(&status)
-        return status
+        status.backups = names
+            .filter { $0.hasPrefix(prefix) && $0 != linkName }
+            .compactMap { name in
+                let path = (dir as NSString).appendingPathComponent(name)
+                guard let st = statNoFollow(path), (st.st_mode & S_IFMT) == S_IFLNK,
+                      let target = readLink(path), !target.isEmpty else { return nil }
+                return BackupItem(name: name, target: target, automatic: isAutoBackup(name, link: linkName),
+                                  savedAt: st.st_ctimespec.tv_sec)
+            }
+            .sorted { $0.savedAt != $1.savedAt ? $0.savedAt > $1.savedAt
+                                               : $1.name.compare($0.name, options: .numeric) == .orderedAscending }
+        return refreshedMeta(status)
     }
-
-    // MARK: - Target Resolution & Switch
 
     static func targetPath(fromCandidates candidates: [String]) -> String? {
         resolveCandidates(candidates).path
@@ -204,62 +149,78 @@ enum CarrierEngine {
     static func switchLink(
         directoryPath: String,
         linkName: String,
-        target: String,
+        targets: [String],
         backupName: String,
         lockDirectory: Bool
     ) -> OperationResult {
-        switchLinkInternal(
-            directoryPath: directoryPath,
-            linkName: linkName,
-            target: target,
-            backupName: backupName,
-            lockDirectory: lockDirectory,
-            allowUnverifiedTarget: false
-        )
-    }
+        if let invalid = targets.first(where: { !isValidPath($0) }) {
+            let before = inspect(directoryPath: directoryPath, linkName: isValidLink(linkName) ? linkName : CarrierPaths.carrier1)
+            return OperationResult(ok: false, error: isValidLink(linkName) ? .invalidPath(invalid) : .invalidLinkName(linkName), status: before)
+        }
+        return mutate(directoryPath: directoryPath, linkName: linkName, validate: { dir, before in
+            guard isValidBackupName(backupName), backupName.hasPrefix(linkName + ".") else { return .invalidBackupName(backupName) }
+            guard before.linkKind != .missing else { return .linkMissing(linkName) }
+            guard before.linkKind == .symbolicLink, let old = before.linkTarget, !old.isEmpty else { return .linkNotSymlink(linkName) }
+            if statNoFollow((dir as NSString).appendingPathComponent(backupName)) != nil { return .backupExists(backupName) }
+            guard resolveCandidates(targets).path != nil else { return .targetMissing(targets.joined(separator: "\n")) }
+            return nil
+        }) { dir, dirfd, before, result, finalMode in
+            let resolved = resolveCandidates(targets)
+            guard let target = resolved.path else { result.error = .targetMissing(targets.joined(separator: "\n")); return false }
+            let targetKnown = statNoFollow(target) != nil
+            if !targetKnown { result.warnings.append(.unverifiedTarget(errText(errno))) }
 
-    static func switchLink(
-        directoryPath: String,
-        linkName: String,
-        targetCandidates: [String],
-        backupName: String,
-        lockDirectory: Bool
-    ) -> OperationResult {
-        let directory = canonicalVarPath(directoryPath)
-        guard isValidLinkName(linkName) else {
-            return OperationResult(ok: false, error: .invalidLinkName(linkName),
-                                   status: inspect(directoryPath: directory, linkName: CarrierPaths.carrier1))
-        }
-        let before = inspect(directoryPath: directory, linkName: linkName)
-        guard before.accessReady else {
-            return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before)
-        }
-        let resolved = resolveCandidates(targetCandidates)
-        guard let target = resolved.path else {
-            return OperationResult(ok: false, error: .targetMissing(targetCandidates.joined(separator: "\n")), status: before)
-        }
-        return switchLinkInternal(
-            directoryPath: directory,
-            linkName: linkName,
-            target: target,
-            backupName: backupName,
-            lockDirectory: lockDirectory,
-            allowUnverifiedTarget: resolved.unverified
-        )
-    }
+            result.backupName = backupName
+            result.previousTarget = before.linkTarget
 
-    // MARK: - Lock Toggle
+            guard let oldStat = statAt(dirfd, linkName), (oldStat.st_mode & S_IFMT) == S_IFLNK else {
+                result.error = .linkNotSymlink(linkName); return false
+            }
+
+            // Stage new symlink first so creation failure leaves live link untouched.
+            let temp = ".\(linkName).carrierswitch-\(UUID().uuidString)"
+            let symErr = retryErr([dir]) { symlinkat(target, dirfd, temp) }
+            if symErr != 0 { result.error = .symlinkCreateFailed(errText(symErr)); return false }
+            guard let madeStat = statAt(dirfd, temp) else {
+                let err = errno
+                _ = unlinkAt(dirfd, dir, temp, expected: nil)
+                result.error = .symlinkCreateFailed(errText(err)); return false
+            }
+
+            let bakErr = renameExclAt(dirfd, dir, from: linkName, to: backupName, expected: oldStat)
+            if bakErr != 0 {
+                _ = unlinkAt(dirfd, dir, temp, expected: madeStat)
+                result.error = .backupRenameFailed(errText(bakErr)); return false
+            }
+
+            let actErr = renameExclAt(dirfd, dir, from: temp, to: linkName, expected: madeStat)
+            if actErr != 0 {
+                _ = unlinkAt(dirfd, dir, temp, expected: madeStat)
+                result.rollbackAttempted = true
+                result.rollbackSucceeded = rollbackSwitch(dirfd, dir, linkName, backupName, oldStat, nil, &result.warnings)
+                result.error = .linkActivateFailed(errText(actErr)); return false
+            }
+
+            let readBack = readLink((dir as NSString).appendingPathComponent(linkName))
+            if readBack != target {
+                result.rollbackAttempted = true
+                result.rollbackSucceeded = rollbackSwitch(dirfd, dir, linkName, backupName, oldStat, madeStat, &result.warnings)
+                result.error = .verifyMismatch(readBack ?? ""); return false
+            }
+
+            pruneAutoBackups(dirfd, dir, linkName, keep: backupName, warnings: &result.warnings)
+            result.resultingTarget = target
+            if lockDirectory { finalMode = 0o555 }
+            return true
+        }
+    }
 
     static func setBundleLinksLocked(directoryPath: String, locked: Bool, linkName: String) -> OperationResult {
-        let directory = canonicalVarPath(directoryPath)
-        let validLink = isValidLinkName(linkName) ? linkName : CarrierPaths.carrier1
-        let before = inspect(directoryPath: directory, linkName: validLink)
-        guard before.directoryExists else {
-            return OperationResult(ok: false, error: .directoryMissing, status: before)
-        }
-        guard before.accessReady else {
-            return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before)
-        }
+        let dir = canonicalVar(directoryPath)
+        let validLink = isValidLink(linkName) ? linkName : CarrierPaths.carrier1
+        let before = inspect(directoryPath: dir, linkName: validLink)
+        guard before.directoryExists else { return OperationResult(ok: false, error: .directoryMissing, status: before) }
+        guard before.accessReady else { return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before) }
 
         let currentMode = before.directoryMode & 0o777
         if isModeLocked(currentMode) == locked {
@@ -268,15 +229,12 @@ enum CarrierEngine {
             return noop
         }
 
-        let targetMode: UInt32 = locked ? 0o555 : (currentMode | UInt32(S_IWUSR))
-        let err = chmodDirectory(directory, mode: targetMode)
-        let after = inspect(directoryPath: directory, linkName: validLink)
-        var result = OperationResult(ok: err == 0, error: err == 0 ? nil : .chmodFailed(errorText(err)), status: after)
+        let err = chmodDir(dir, mode: locked ? 0o555 : (currentMode | UInt32(S_IWUSR)))
+        var result = OperationResult(ok: err == 0, error: err == 0 ? nil : .chmodFailed(errText(err)),
+                                     status: inspect(directoryPath: dir, linkName: validLink))
         result.directoryModeBefore = currentMode
         return result
     }
-
-    // MARK: - Restore & Delete Backups
 
     static func restoreBackup(
         directoryPath: String,
@@ -284,27 +242,16 @@ enum CarrierEngine {
         backupName: String,
         restoreDirectoryMode: UInt32
     ) -> OperationResult {
-        let directory = canonicalVarPath(directoryPath)
-        guard isValidLinkName(linkName) else {
-            return OperationResult(ok: false, error: .invalidLinkName(linkName),
-                                   status: inspect(directoryPath: directory, linkName: CarrierPaths.carrier1))
-        }
-        let before = inspect(directoryPath: directory, linkName: linkName)
-        guard before.accessReady else {
-            return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before)
-        }
-        guard isValidBackupName(backupName) else {
-            return OperationResult(ok: false, error: .invalidBackupName(backupName), status: before)
-        }
-        guard let backupTarget = before.backups.first(where: { $0.name == backupName })?.target else {
-            return OperationResult(ok: false, error: .backupNotFound(backupName), status: before)
-        }
-        guard before.linkKind == .symbolicLink || before.linkKind == .missing else {
-            return OperationResult(ok: false, error: .linkNotSymlink(linkName), status: before)
-        }
-
         let requestedMode = (restoreDirectoryMode & 0o777) == 0 ? 0o755 : (restoreDirectoryMode & 0o777)
-        return runDirectoryMutation(directory: directory, linkName: linkName, before: before) { dirfd, result, finalMode in
+        return mutate(directoryPath: directoryPath, linkName: linkName, validate: { _, before in
+            guard isValidBackupName(backupName) else { return .invalidBackupName(backupName) }
+            guard before.backups.contains(where: { $0.name == backupName }) else { return .backupNotFound(backupName) }
+            guard before.linkKind == .symbolicLink || before.linkKind == .missing else { return .linkNotSymlink(linkName) }
+            return nil
+        }) { dir, dirfd, before, result, finalMode in
+            guard let backupTarget = before.backups.first(where: { $0.name == backupName })?.target else {
+                result.error = .backupNotFound(backupName); return false
+            }
             result.backupName = backupName
             result.previousTarget = before.linkTarget
 
@@ -314,61 +261,46 @@ enum CarrierEngine {
                 return true
             }
 
-            guard let backupStat = statAtNoFollow(dirfd, name: backupName),
-                  (backupStat.st_mode & S_IFMT) == S_IFLNK else {
-                result.error = .backupNotFound(backupName)
-                return false
+            guard let bakStat = statAt(dirfd, backupName), (bakStat.st_mode & S_IFMT) == S_IFLNK else {
+                result.error = .backupNotFound(backupName); return false
             }
 
             var savedName: String?
             var currentStat: stat?
             if before.linkKind == .symbolicLink {
-                guard let st = statAtNoFollow(dirfd, name: linkName),
-                      (st.st_mode & S_IFMT) == S_IFLNK else {
-                    result.error = .linkNotSymlink(linkName)
-                    return false
+                guard let st = statAt(dirfd, linkName), (st.st_mode & S_IFMT) == S_IFLNK else {
+                    result.error = .linkNotSymlink(linkName); return false
                 }
                 currentStat = st
-                let replacement = uniqueReplacementName(dirfd: dirfd, linkName: linkName)
-                let renameErr = renameExclAt(dirfd, dirPath: directory, from: linkName, to: replacement, expected: st)
-                if renameErr != 0 {
-                    result.error = .backupRenameFailed(errorText(renameErr))
-                    return false
-                }
+                let replacement = uniqueReplacementName(dirfd, linkName)
+                let err = renameExclAt(dirfd, dir, from: linkName, to: replacement, expected: st)
+                if err != 0 { result.error = .backupRenameFailed(errText(err)); return false }
                 savedName = replacement
             }
 
-            let restoreErr = renameExclAt(dirfd, dirPath: directory, from: backupName, to: linkName, expected: backupStat)
-            if restoreErr != 0 {
+            let err = renameExclAt(dirfd, dir, from: backupName, to: linkName, expected: bakStat)
+            if err != 0 {
                 if let savedName, let currentStat {
                     result.rollbackAttempted = true
-                    let putBack = renameExclAt(dirfd, dirPath: directory, from: savedName, to: linkName, expected: currentStat) == 0
-                    result.rollbackSucceeded = putBack
-                    if !putBack { result.warnings.append(.rollbackFailed(savedName)) }
+                    result.rollbackSucceeded = renameExclAt(dirfd, dir, from: savedName, to: linkName, expected: currentStat) == 0
+                    if !result.rollbackSucceeded { result.warnings.append(.rollbackFailed(savedName)) }
                 }
-                result.error = .restoreFailed(errorText(restoreErr))
-                return false
+                result.error = .restoreFailed(errText(err)); return false
             }
 
-            let readBack = readLink(joinPath(directory, linkName))
+            let readBack = readLink((dir as NSString).appendingPathComponent(linkName))
             if readBack != backupTarget {
                 result.rollbackAttempted = true
-                let backupBack = renameExclAt(dirfd, dirPath: directory, from: linkName, to: backupName, expected: backupStat) == 0
-                let currentBack: Bool
-                if let savedName, let currentStat {
-                    currentBack = renameExclAt(dirfd, dirPath: directory, from: savedName, to: linkName, expected: currentStat) == 0
-                } else {
-                    currentBack = true
-                }
-                result.rollbackSucceeded = backupBack && currentBack
+                let bakBack = renameExclAt(dirfd, dir, from: linkName, to: backupName, expected: bakStat) == 0
+                let curBack: Bool = if let savedName, let currentStat {
+                    renameExclAt(dirfd, dir, from: savedName, to: linkName, expected: currentStat) == 0
+                } else { true }
+                result.rollbackSucceeded = bakBack && curBack
                 if !result.rollbackSucceeded { result.warnings.append(.rollbackFailed(linkName)) }
-                result.error = .verifyMismatch(readBack ?? "")
-                return false
+                result.error = .verifyMismatch(readBack ?? ""); return false
             }
 
-            if let savedName {
-                pruneAutomaticBackups(dirfd: dirfd, directory: directory, linkName: linkName, keepName: savedName, warnings: &result.warnings)
-            }
+            if let savedName { pruneAutoBackups(dirfd, dir, linkName, keep: savedName, warnings: &result.warnings) }
             result.resultingTarget = backupTarget
             result.savedCurrentAs = savedName
             finalMode = requestedMode
@@ -377,180 +309,66 @@ enum CarrierEngine {
     }
 
     static func deleteBackups(directoryPath: String, linkName: String, backupNames: [String]) -> OperationResult {
-        let directory = canonicalVarPath(directoryPath)
-        guard isValidLinkName(linkName) else {
-            return OperationResult(ok: false, error: .invalidLinkName(linkName),
-                                   status: inspect(directoryPath: directory, linkName: CarrierPaths.carrier1))
-        }
-        let before = inspect(directoryPath: directory, linkName: linkName)
-        guard before.accessReady else {
-            return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before)
-        }
-        guard before.linkKind == .symbolicLink else {
-            return OperationResult(ok: false, error: .linkNotSymlink(linkName), status: before)
-        }
-
-        // Preserve order while deduplicating.
         var seen = Set<String>()
-        let uniqueNames = backupNames.filter { seen.insert($0).inserted }
-        guard !uniqueNames.isEmpty else {
-            return OperationResult(ok: false, error: .invalidBackupName(""), status: before)
-        }
-        let listed = Set(before.backups.map(\.name))
-        for name in uniqueNames where !listed.contains(name) {
-            return OperationResult(ok: false, error: .backupNotFound(name), status: before)
-        }
-
-        return runDirectoryMutation(directory: directory, linkName: linkName, before: before) { dirfd, result, _ in
+        let unique = backupNames.filter { seen.insert($0).inserted }
+        return mutate(directoryPath: directoryPath, linkName: linkName, validate: { _, before in
+            guard before.linkKind == .symbolicLink else { return .linkNotSymlink(linkName) }
+            guard !unique.isEmpty else { return .invalidBackupName("") }
+            let listed = Set(before.backups.map(\.name))
+            return unique.first(where: { !listed.contains($0) }).map { .backupNotFound($0) }
+        }) { dir, dirfd, _, result, _ in
             var deleted = 0
-            for name in uniqueNames {
-                guard let st = statAtNoFollow(dirfd, name: name) else {
-                    result.warnings.append(.deleteItemFailed(name: name, reason: errorText(errno)))
-                    continue
+            for name in unique {
+                guard let st = statAt(dirfd, name) else {
+                    result.warnings.append(.deleteItemFailed(name: name, reason: errText(errno))); continue
                 }
                 guard (st.st_mode & S_IFMT) == S_IFLNK else {
-                    result.warnings.append(.deleteItemFailed(name: name, reason: "not a symlink"))
-                    continue
+                    result.warnings.append(.deleteItemFailed(name: name, reason: "not a symlink")); continue
                 }
-                let err = unlinkVerifiedAt(dirfd, dirPath: directory, name: name, expected: st)
-                if err == 0 {
-                    deleted += 1
-                } else {
-                    result.warnings.append(.deleteItemFailed(name: name, reason: errorText(err)))
-                }
+                let err = unlinkAt(dirfd, dir, name, expected: st)
+                if err == 0 { deleted += 1 }
+                else { result.warnings.append(.deleteItemFailed(name: name, reason: errText(err))) }
             }
-            if deleted == uniqueNames.count { return true }
-            result.error = .deleteFailed(deleted: deleted, total: uniqueNames.count)
+            if deleted == unique.count { return true }
+            result.error = .deleteFailed(deleted: deleted, total: unique.count)
             return false
         }
     }
 
-    // MARK: - Internal Switch & Transaction
+    // MARK: - Shared Mutation & Helpers
 
-    private static func switchLinkInternal(
+    private static func mutate(
         directoryPath: String,
         linkName: String,
-        target: String,
-        backupName: String,
-        lockDirectory: Bool,
-        allowUnverifiedTarget: Bool
+        validate: (_ dir: String, _ before: WorkspaceStatus) -> EngineError?,
+        body: (_ dir: String, _ dirfd: Int32, _ before: WorkspaceStatus, _ result: inout OperationResult, _ finalMode: inout UInt32) -> Bool
     ) -> OperationResult {
-        let directory = canonicalVarPath(directoryPath)
-        guard isValidLinkName(linkName) else {
+        let dir = canonicalVar(directoryPath)
+        guard isValidLink(linkName) else {
             return OperationResult(ok: false, error: .invalidLinkName(linkName),
-                                   status: inspect(directoryPath: directory, linkName: CarrierPaths.carrier1))
+                                   status: inspect(directoryPath: dir, linkName: CarrierPaths.carrier1))
         }
-        let before = inspect(directoryPath: directory, linkName: linkName)
-        guard before.accessReady else {
-            return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before)
-        }
-        guard isValidPath(target) else {
-            return OperationResult(ok: false, error: .invalidPath(target), status: before)
-        }
-        guard isValidBackupName(backupName), backupName.hasPrefix(linkName + ".") else {
-            return OperationResult(ok: false, error: .invalidBackupName(backupName), status: before)
-        }
-        guard before.linkKind != .missing else {
-            return OperationResult(ok: false, error: .linkMissing(linkName), status: before)
-        }
-        guard before.linkKind == .symbolicLink, let oldTarget = before.linkTarget, !oldTarget.isEmpty else {
-            return OperationResult(ok: false, error: .linkNotSymlink(linkName), status: before)
-        }
-        if statNoFollow(joinPath(directory, backupName)) != nil {
-            return OperationResult(ok: false, error: .backupExists(backupName), status: before)
-        }
+        let before = inspect(directoryPath: dir, linkName: linkName)
+        guard before.accessReady else { return OperationResult(ok: false, error: before.accessError ?? .accessDenied(""), status: before) }
+        if let err = validate(dir, before) { return OperationResult(ok: false, error: err, status: before) }
 
-        let targetKnown = statNoFollow(target) != nil
-        let targetErr = targetKnown ? 0 : errno
-        if !targetKnown && targetErr == ENOENT && !allowUnverifiedTarget {
-            return OperationResult(ok: false, error: .targetMissing(target), status: before)
-        }
-
-        return runDirectoryMutation(directory: directory, linkName: linkName, before: before) { dirfd, result, finalMode in
-            result.backupName = backupName
-            result.previousTarget = oldTarget
-            if !targetKnown { result.warnings.append(.unverifiedTarget(errorText(targetErr))) }
-
-            guard let oldStat = statAtNoFollow(dirfd, name: linkName),
-                  (oldStat.st_mode & S_IFMT) == S_IFLNK else {
-                result.error = .linkNotSymlink(linkName)
-                return false
-            }
-
-            // Stage the new symlink first so a symlink creation failure leaves the live link untouched.
-            let tempName = ".\(linkName).carrierswitch-\(UUID().uuidString)"
-            let symErr = symlinkAt(dirfd, dirPath: directory, target: target, name: tempName)
-            if symErr != 0 {
-                result.error = .symlinkCreateFailed(errorText(symErr))
-                return false
-            }
-            guard let madeStat = statAtNoFollow(dirfd, name: tempName) else {
-                let err = errno
-                _ = unlinkVerifiedAt(dirfd, dirPath: directory, name: tempName, expected: nil)
-                result.error = .symlinkCreateFailed(errorText(err))
-                return false
-            }
-
-            let backupErr = renameExclAt(dirfd, dirPath: directory, from: linkName, to: backupName, expected: oldStat)
-            if backupErr != 0 {
-                _ = unlinkVerifiedAt(dirfd, dirPath: directory, name: tempName, expected: madeStat)
-                result.error = .backupRenameFailed(errorText(backupErr))
-                return false
-            }
-
-            let activateErr = renameExclAt(dirfd, dirPath: directory, from: tempName, to: linkName, expected: madeStat)
-            if activateErr != 0 {
-                _ = unlinkVerifiedAt(dirfd, dirPath: directory, name: tempName, expected: madeStat)
-                result.rollbackAttempted = true
-                result.rollbackSucceeded = rollbackSwitch(
-                    dirfd: dirfd, directory: directory, linkName: linkName,
-                    backupName: backupName, backupStat: oldStat, madeStat: nil, warnings: &result.warnings
-                )
-                result.error = .linkActivateFailed(errorText(activateErr))
-                return false
-            }
-
-            let readBack = readLink(joinPath(directory, linkName))
-            if readBack != target {
-                result.rollbackAttempted = true
-                result.rollbackSucceeded = rollbackSwitch(
-                    dirfd: dirfd, directory: directory, linkName: linkName,
-                    backupName: backupName, backupStat: oldStat, madeStat: madeStat, warnings: &result.warnings
-                )
-                result.error = .verifyMismatch(readBack ?? "")
-                return false
-            }
-
-            pruneAutomaticBackups(dirfd: dirfd, directory: directory, linkName: linkName, keepName: backupName, warnings: &result.warnings)
-            result.resultingTarget = target
-            if lockDirectory { finalMode = 0o555 }
-            return true
-        }
-    }
-
-    private static func runDirectoryMutation(
-        directory: String,
-        linkName: String,
-        before: WorkspaceStatus,
-        body: (_ dirfd: Int32, _ result: inout OperationResult, _ finalMode: inout UInt32) -> Bool
-    ) -> OperationResult {
         let originalMode = before.directoryMode
         let wasLocked = isModeLocked(originalMode)
         if wasLocked {
-            let err = chmodDirectory(directory, mode: (originalMode & 0o777) | UInt32(S_IWUSR))
+            let err = chmodDir(dir, mode: (originalMode & 0o777) | UInt32(S_IWUSR))
             if err != 0 {
-                var failed = OperationResult(ok: false, error: .unlockFailed(errorText(err)), status: before)
+                var failed = OperationResult(ok: false, error: .unlockFailed(errText(err)), status: before)
                 failed.directoryModeBefore = originalMode
                 return failed
             }
         }
 
-        let openResult = openDirectoryFD(directory)
-        guard case .success(let dirfd) = openResult else {
-            if wasLocked { _ = chmodDirectory(directory, mode: originalMode & 0o777) }
-            let code: Int32 = if case .failure(let err) = openResult { err.code } else { EACCES }
-            var failed = OperationResult(ok: false, error: .accessDenied(errorText(code)),
-                                         status: inspect(directoryPath: directory, linkName: linkName))
+        let dirfd = openDirFD(dir)
+        guard dirfd >= 0 else {
+            let openErr = errno
+            if wasLocked { _ = chmodDir(dir, mode: originalMode & 0o777) }
+            var failed = OperationResult(ok: false, error: .accessDenied(errText(openErr)),
+                                         status: inspect(directoryPath: dir, linkName: linkName))
             failed.directoryModeBefore = originalMode
             return failed
         }
@@ -558,26 +376,22 @@ enum CarrierEngine {
         var result = OperationResult(ok: false, status: before)
         result.directoryModeBefore = originalMode
         var finalMode = originalMode & 0o777
-        let ok: Bool
-        do {
-            defer { close(dirfd) }
-            ok = body(dirfd, &result, &finalMode)
-        }
+        let ok: Bool = { defer { close(dirfd) }; return body(dir, dirfd, before, &result, &finalMode) }()
 
         if ok {
-            let writableMode = wasLocked ? ((originalMode & 0o777) | UInt32(S_IWUSR)) : (originalMode & 0o777)
-            if finalMode != writableMode {
-                let err = chmodDirectory(directory, mode: finalMode)
+            let writable = wasLocked ? ((originalMode & 0o777) | UInt32(S_IWUSR)) : (originalMode & 0o777)
+            if finalMode != writable {
+                let err = chmodDir(dir, mode: finalMode)
                 if err != 0 {
-                    result.warnings.append(isModeLocked(finalMode) ? .lockFailed(errorText(err)) : .modeRestoreFailed(errorText(err)))
+                    result.warnings.append(isModeLocked(finalMode) ? .lockFailed(errText(err)) : .modeRestoreFailed(errText(err)))
                 }
             }
         } else if wasLocked {
-            let err = chmodDirectory(directory, mode: originalMode & 0o777)
-            if err != 0 { result.warnings.append(.modeRestoreFailed(errorText(err))) }
+            let err = chmodDir(dir, mode: originalMode & 0o777)
+            if err != 0 { result.warnings.append(.modeRestoreFailed(errText(err))) }
         }
 
-        let after = inspect(directoryPath: directory, linkName: linkName)
+        let after = inspect(directoryPath: dir, linkName: linkName)
         result.ok = ok
         result.status = after
         result.directoryModeAfter = after.directoryMode
@@ -586,282 +400,155 @@ enum CarrierEngine {
     }
 
     private static func rollbackSwitch(
-        dirfd: Int32,
-        directory: String,
-        linkName: String,
-        backupName: String,
-        backupStat: stat,
-        madeStat: stat?,
-        warnings: inout [EngineWarning]
+        _ dirfd: Int32, _ dir: String, _ linkName: String, _ backupName: String,
+        _ backupStat: stat, _ madeStat: stat?, _ warnings: inout [EngineWarning]
     ) -> Bool {
-        if let current = statAtNoFollow(dirfd, name: linkName) {
-            let isOurs = (current.st_mode & S_IFMT) == S_IFLNK && madeStat.map { sameEntry(current, $0) } == true
-            if !isOurs {
-                warnings.append(.rollbackLinkChanged(linkName))
-                return false
+        if let cur = statAt(dirfd, linkName) {
+            guard (cur.st_mode & S_IFMT) == S_IFLNK, madeStat.map({ sameEntry(cur, $0) }) == true else {
+                warnings.append(.rollbackLinkChanged(linkName)); return false
             }
-            let unlinkErr = unlinkVerifiedAt(dirfd, dirPath: directory, name: linkName, expected: madeStat)
-            if unlinkErr != 0 {
-                warnings.append(.rollbackFailed(errorText(unlinkErr)))
-                return false
-            }
+            let err = unlinkAt(dirfd, dir, linkName, expected: madeStat)
+            if err != 0 { warnings.append(.rollbackFailed(errText(err))); return false }
         } else if errno != ENOENT {
-            warnings.append(.rollbackFailed(errorText(errno)))
-            return false
+            warnings.append(.rollbackFailed(errText(errno))); return false
         }
-
-        let renameErr = renameExclAt(dirfd, dirPath: directory, from: backupName, to: linkName, expected: backupStat)
-        if renameErr != 0 {
-            warnings.append(.rollbackFailed(errorText(renameErr)))
-            return false
-        }
+        let err = renameExclAt(dirfd, dir, from: backupName, to: linkName, expected: backupStat)
+        if err != 0 { warnings.append(.rollbackFailed(errText(err))); return false }
         return true
     }
 
-    private static func pruneAutomaticBackups(
-        dirfd: Int32,
-        directory: String,
-        linkName: String,
-        keepName: String,
-        warnings: inout [EngineWarning]
-    ) {
-        guard case .success(let names) = listDirectory(directory),
-              let keepStat = statAtNoFollow(dirfd, name: keepName),
-              (keepStat.st_mode & S_IFMT) == S_IFLNK else {
-            warnings.append(.pruneSkipped(keepName))
-            return
+    private static func pruneAutoBackups(_ dirfd: Int32, _ dir: String, _ link: String, keep: String, warnings: inout [EngineWarning]) {
+        guard let names = listDir(dir), let ks = statAt(dirfd, keep), (ks.st_mode & S_IFMT) == S_IFLNK else {
+            warnings.append(.pruneSkipped(keep)); return
         }
-        for name in names where name != keepName && isAutomaticBackupName(name, linkName: linkName) {
-            guard let st = statAtNoFollow(dirfd, name: name),
-                  (st.st_mode & S_IFMT) == S_IFLNK else { continue }
-            let err = unlinkVerifiedAt(dirfd, dirPath: directory, name: name, expected: st)
-            if err != 0 {
-                warnings.append(.pruneItemFailed(name: name, reason: errorText(err)))
-            }
+        for name in names where name != keep && isAutoBackup(name, link: link) {
+            guard let st = statAt(dirfd, name), (st.st_mode & S_IFMT) == S_IFLNK else { continue }
+            let err = unlinkAt(dirfd, dir, name, expected: st)
+            if err != 0 { warnings.append(.pruneItemFailed(name: name, reason: errText(err))) }
         }
     }
 
     private static func resolveCandidates(_ candidates: [String]) -> (path: String?, unverified: Bool) {
-        var valid: [String] = []
-        for candidate in candidates where isValidPath(candidate) {
-            valid.append(candidate)
-            if statNoFollow(candidate) != nil { return (candidate, false) }
-        }
+        let valid = candidates.filter(isValidPath)
+        if let found = valid.first(where: { statNoFollow($0) != nil }) { return (found, false) }
         guard let first = valid.first else { return (nil, false) }
-
         let parent = (first as NSString).deletingLastPathComponent
-        if case .success(let entries) = listDirectory(parent) {
-            let entrySet = Set(entries)
-            for candidate in valid where entrySet.contains((candidate as NSString).lastPathComponent) {
-                return (candidate, true)
-            }
-            return (nil, false)
+        if let entries = listDir(parent).map(Set.init) {
+            return (valid.first(where: { entries.contains(($0 as NSString).lastPathComponent) }), true)
         }
         if statNoFollow(parent) == nil && errno == ENOENT { return (nil, false) }
         return (first, true)
     }
 
-    private static func uniqueReplacementName(dirfd: Int32, linkName: String) -> String {
-        let base = "\(linkName).carrierswitch.replaced-\(Int64(time(nil)))"
+    private static func uniqueReplacementName(_ dirfd: Int32, _ link: String) -> String {
+        let base = "\(link).carrierswitch.replaced-\(Int64(time(nil)))"
         for i in 1..<1000 {
             let name = i == 1 ? base : "\(base)-\(i)"
-            if statAtNoFollow(dirfd, name: name) == nil && errno == ENOENT { return name }
+            if statAt(dirfd, name) == nil && errno == ENOENT { return name }
         }
-        return "\(linkName).carrierswitch.replaced-\(UUID().uuidString)"
+        return "\(link).carrierswitch.replaced-\(UUID().uuidString)"
     }
 
-    // MARK: - Validation & POSIX Primitives
+    // MARK: - POSIX Primitives
 
-    private struct POSIXError: Error { let code: Int32 }
-
-    private static func baseStatus(directory: String, linkName: String) -> WorkspaceStatus {
-        WorkspaceStatus(
-            directoryPath: directory,
-            linkName: linkName,
-            hotdogStatus: wq_hotdog_status(),
-            hotdogCarrierState: Int(wq_hotdog_carrier_state().rawValue),
-            worseQueryAvailable: wq_worse_query_available(),
-            appGroupIdentifier: wq_app_group()
-        )
-    }
-
-    private static func refreshAccessMeta(_ status: inout WorkspaceStatus) {
-        status.hotdogStatus = wq_hotdog_status()
-        status.hotdogCarrierState = Int(wq_hotdog_carrier_state().rawValue)
-    }
-
-    private static func canonicalVarPath(_ path: String) -> String {
-        if path == "/var" || path.hasPrefix("/var/") { return "/private" + path }
-        return path
-    }
-
-    private static func joinPath(_ dir: String, _ name: String) -> String {
-        (dir as NSString).appendingPathComponent(name)
-    }
-
-    private static func isDenied(_ err: Int32) -> Bool {
-        err == EACCES || err == EPERM
-    }
-
-    private static func errorText(_ err: Int32) -> String {
-        guard err != 0, let cstr = strerror(err) else { return "unknown" }
-        return String(cString: cstr)
-    }
-
-    private static func sameEntry(_ a: stat, _ b: stat) -> Bool {
-        a.st_dev == b.st_dev && a.st_ino == b.st_ino && (a.st_mode & S_IFMT) == (b.st_mode & S_IFMT)
-    }
-
-    private static func isValidLinkName(_ name: String) -> Bool {
-        name == CarrierPaths.carrier1 || name == CarrierPaths.carrier2
-    }
-
-    private static func isValidPath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.hasPrefix("/"), !path.contains("\0") else { return false }
-        return !path.split(separator: "/").contains { $0 == "." || $0 == ".." }
-    }
-
-    private static func isValidBackupName(_ name: String) -> Bool {
-        !name.isEmpty && !name.contains("/") && !name.contains("\0") && name != "." && name != ".."
-    }
-
-    private static func isAutomaticBackupName(_ name: String, linkName: String) -> Bool {
-        (name.hasPrefix("\(linkName).carrierswitch-") && name.hasSuffix(".bak")) ||
-            name.hasPrefix("\(linkName).carrierswitch.replaced-")
-    }
-
-    private static func linkKind(from mode: mode_t) -> LinkKind {
-        switch mode & S_IFMT {
-        case S_IFLNK: return .symbolicLink
-        case S_IFDIR: return .directory
-        case S_IFREG: return .regularFile
-        default: return .other
+    private static func retryWithGrant<T>(_ paths: [String], ok: (T) -> Bool, _ call: () -> T) -> T {
+        var value = call()
+        var err = errno
+        guard !ok(value), err == EACCES || err == EPERM else { return value }
+        for path in paths where !path.isEmpty {
+            guard wq_grant(path) else { continue }
+            value = call()
+            err = errno
+            if ok(value) || (err != EACCES && err != EPERM) { errno = err; return value }
         }
+        errno = err
+        return value
+    }
+
+    private static func retryErr(_ paths: [String], _ call: () -> Int32) -> Int32 {
+        retryWithGrant(paths, ok: { $0 == 0 }, call) == 0 ? 0 : errno
     }
 
     private static func statNoFollow(_ path: String) -> stat? {
         var st = stat()
-        if lstat(path, &st) == 0 { return st }
-        var err = errno
-        guard isDenied(err) else { errno = err; return nil }
         let parent = (path as NSString).deletingLastPathComponent
-        if !parent.isEmpty && wq_grant(parent) {
-            if lstat(path, &st) == 0 { return st }
-            err = errno
-            guard isDenied(err) else { errno = err; return nil }
-        }
-        if wq_grant(path), lstat(path, &st) == 0 { return st }
-        errno = err
-        return nil
+        return retryWithGrant([parent, path], ok: { $0 == 0 }) { lstat(path, &st) } == 0 ? st : nil
     }
 
-    private static func statAtNoFollow(_ dirfd: Int32, name: String) -> stat? {
+    private static func statAt(_ dirfd: Int32, _ name: String) -> stat? {
         var st = stat()
         return fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 ? st : nil
     }
 
     private static func readLink(_ path: String) -> String? {
         var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-        var length = readlink(path, &buf, buf.count - 1)
-        if length < 0 && isDenied(errno) {
-            let parent = (path as NSString).deletingLastPathComponent
-            if !parent.isEmpty && wq_grant(parent) {
-                length = readlink(path, &buf, buf.count - 1)
-            }
-            if length < 0 && isDenied(errno) && wq_grant(path) {
-                length = readlink(path, &buf, buf.count - 1)
-            }
-        }
-        guard length > 0 && length < buf.count else { return nil }
-        buf[length] = 0
+        let parent = (path as NSString).deletingLastPathComponent
+        let len = retryWithGrant([parent, path], ok: { $0 > 0 }) { readlink(path, &buf, buf.count - 1) }
+        guard len > 0 && len < buf.count else { return nil }
+        buf[len] = 0
         return String(cString: buf)
     }
 
-    private static func listDirectory(_ directory: String) -> Result<[String], POSIXError> {
-        var dir = opendir(directory)
-        if dir == nil && isDenied(errno) && wq_grant(directory) {
-            dir = opendir(directory)
-        }
-        guard let handle = dir else { return .failure(POSIXError(code: errno)) }
+    private static func listDir(_ dir: String) -> [String]? {
+        guard let handle = retryWithGrant([dir], ok: { $0 != nil }, { opendir(dir) }) else { return nil }
         defer { closedir(handle) }
-
         var names: [String] = []
         while let entry = readdir(handle) {
-            let name = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
-                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
             if name != "." && name != ".." && !name.isEmpty { names.append(name) }
         }
-        return .success(names)
+        return names
     }
 
-    private static func openDirectoryFD(_ directory: String) -> Result<Int32, POSIXError> {
-        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        var fd = open(directory, flags)
-        if fd < 0 && isDenied(errno) && wq_grant(directory) {
-            fd = open(directory, flags)
-        }
-        return fd >= 0 ? .success(fd) : .failure(POSIXError(code: errno))
+    private static func openDirFD(_ dir: String) -> Int32 {
+        retryWithGrant([dir], ok: { $0 >= 0 }) { open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
     }
 
-    private static func chmodDirectory(_ directory: String, mode: UInt32) -> Int32 {
-        switch openDirectoryFD(directory) {
-        case .failure(let err):
-            return err.code
-        case .success(let fd):
-            defer { close(fd) }
-            var st = stat()
-            guard fstat(fd, &st) == 0 else { return errno }
-            guard (st.st_mode & S_IFMT) == S_IFDIR else { return ENOTDIR }
-            let wanted = mode_t((UInt32(st.st_mode) & 0o7000) | (mode & 0o777))
-            var rc = fchmod(fd, wanted)
-            if rc != 0 && isDenied(errno) {
-                _ = wq_grant((directory as NSString).deletingLastPathComponent)
-                _ = wq_grant(directory)
-                rc = fchmod(fd, wanted)
-            }
-            return rc == 0 ? 0 : errno
-        }
+    private static func chmodDir(_ dir: String, mode: UInt32) -> Int32 {
+        let fd = openDirFD(dir)
+        guard fd >= 0 else { return errno }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { return errno }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else { return ENOTDIR }
+        let wanted = mode_t((UInt32(st.st_mode) & 0o7000) | (mode & 0o777))
+        return retryErr([(dir as NSString).deletingLastPathComponent, dir]) { fchmod(fd, wanted) }
     }
 
-    private static func symlinkAt(_ dirfd: Int32, dirPath: String, target: String, name: String) -> Int32 {
-        if symlinkat(target, dirfd, name) == 0 { return 0 }
-        let err = errno
-        if isDenied(err) && wq_grant(dirPath) {
-            return symlinkat(target, dirfd, name) == 0 ? 0 : errno
-        }
-        return err
-    }
-
-    private static func renameExclAt(
-        _ dirfd: Int32,
-        dirPath: String,
-        from: String,
-        to: String,
-        expected: stat?
-    ) -> Int32 {
+    private static func renameExclAt(_ dirfd: Int32, _ dir: String, from: String, to: String, expected: stat?) -> Int32 {
         if let expected {
-            guard let current = statAtNoFollow(dirfd, name: from) else { return errno }
-            guard sameEntry(current, expected) else { return EAGAIN }
+            guard let cur = statAt(dirfd, from) else { return errno }
+            guard sameEntry(cur, expected) else { return EAGAIN }
         }
-        var rc = renameatx_np(dirfd, from, dirfd, to, UInt32(RENAME_EXCL))
-        if rc != 0 && isDenied(errno) && wq_grant(dirPath) {
-            rc = renameatx_np(dirfd, from, dirfd, to, UInt32(RENAME_EXCL))
-        }
-        return rc == 0 ? 0 : errno
+        return retryErr([dir]) { renameatx_np(dirfd, from, dirfd, to, UInt32(RENAME_EXCL)) }
     }
 
-    private static func unlinkVerifiedAt(_ dirfd: Int32, dirPath: String, name: String, expected: stat?) -> Int32 {
+    private static func unlinkAt(_ dirfd: Int32, _ dir: String, _ name: String, expected: stat?) -> Int32 {
         if let expected {
-            guard let current = statAtNoFollow(dirfd, name: name) else {
-                return errno == ENOENT ? 0 : errno
-            }
-            guard sameEntry(current, expected) else { return EAGAIN }
+            guard let cur = statAt(dirfd, name) else { return errno == ENOENT ? 0 : errno }
+            guard sameEntry(cur, expected) else { return EAGAIN }
         }
-        var rc = unlinkat(dirfd, name, 0)
-        if rc != 0 && isDenied(errno) && wq_grant(dirPath) {
-            rc = unlinkat(dirfd, name, 0)
-        }
-        return (rc == 0 || errno == ENOENT) ? 0 : errno
+        let err = retryErr([dir]) { unlinkat(dirfd, name, 0) }
+        return err == ENOENT ? 0 : err
+    }
+
+    private static func refreshedMeta(_ status: WorkspaceStatus) -> WorkspaceStatus {
+        var s = status
+        s.hotdogStatus = wq_hotdog_status()
+        s.hotdogCarrierState = Int(wq_hotdog_carrier_state().rawValue)
+        return s
+    }
+
+    private static func canonicalVar(_ p: String) -> String { (p == "/var" || p.hasPrefix("/var/")) ? "/private" + p : p }
+    private static func errText(_ err: Int32) -> String { err != 0 ? strerror(err).map { String(cString: $0) } ?? "unknown" : "unknown" }
+    private static func sameEntry(_ a: stat, _ b: stat) -> Bool { a.st_dev == b.st_dev && a.st_ino == b.st_ino && (a.st_mode & S_IFMT) == (b.st_mode & S_IFMT) }
+    private static func isValidLink(_ s: String) -> Bool { s == CarrierPaths.carrier1 || s == CarrierPaths.carrier2 }
+    private static func isValidPath(_ p: String) -> Bool { !p.isEmpty && p.hasPrefix("/") && !p.contains("\0") && !p.split(separator: "/").contains { $0 == "." || $0 == ".." } }
+    private static func isValidBackupName(_ s: String) -> Bool { !s.isEmpty && !s.contains("/") && !s.contains("\0") && s != "." && s != ".." }
+    private static func isAutoBackup(_ s: String, link: String) -> Bool { (s.hasPrefix("\(link).carrierswitch-") && s.hasSuffix(".bak")) || s.hasPrefix("\(link).carrierswitch.replaced-") }
+    private static func kind(of m: mode_t) -> LinkKind {
+        switch m & S_IFMT { case S_IFLNK: .symbolicLink; case S_IFDIR: .directory; case S_IFREG: .regularFile; default: .other }
     }
 }

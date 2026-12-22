@@ -24,17 +24,6 @@ static inline NSString *WQCanonicalVarPath(NSString *path)
     return path;
 }
 
-// What WQOpenDirectoryNoLinksReport tells its caller about how it got there.
-typedef struct {
-    int walkError;        // errno of the refused step, 0 if the walk went through
-    BOOL singleOpen;      // reached by WQOpenDirectoryChecked instead
-} WQNoLinksReport;
-
-#ifdef WQ_ACCESS_SAFETY_TESTING
-// Tests: refuse the walk at this component, as iOS 15's kernel does.
-static NSString *WQTestRefusedComponent;
-#endif
-
 static inline BOOL WQWalkRefused(int err)
 {
     // EINVAL: a kernel that rejects O_SEARCH outright.
@@ -77,9 +66,9 @@ static inline int WQOpenDirectoryChecked(NSString *path, int flags)
 // Walks every component from "/" without following links. When a step is
 // refused (see WQOpenDirectoryChecked), opens the whole path in one checked
 // call instead; the report says which way it went.
-static inline int WQOpenDirectoryNoLinksReport(NSString *path, int flags, WQNoLinksReport *report)
+static inline int WQOpenDirectoryNoLinks(NSString *path)
 {
-    if (report) *report = (WQNoLinksReport){0};
+    int flags = O_RDONLY;
     path = WQCanonicalVarPath(path);
     if (![path hasPrefix:@"/"] || [path rangeOfString:@"\0"].location != NSNotFound) { errno = EINVAL; return -1; }
     // Ancestors need traversal, not enumeration. A file/folder-specific sandbox
@@ -90,16 +79,12 @@ static inline int WQOpenDirectoryNoLinksReport(NSString *path, int flags, WQNoLi
         if (!part.length) continue;
         if ([part isEqualToString:@"."] || [part isEqualToString:@".."]) { close(fd); errno = EINVAL; return -1; }
         int next = openat(fd, part.fileSystemRepresentation, O_SEARCH | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-#ifdef WQ_ACCESS_SAFETY_TESTING
-        if (next >= 0 && [part isEqualToString:WQTestRefusedComponent]) { close(next); next = -1; errno = EPERM; }
-#endif
         int err = errno;
         close(fd);
         if (next < 0) {
             if (!WQWalkRefused(err)) { errno = err; return -1; }
             int single = WQOpenDirectoryChecked(path, flags);
             if (single < 0) { errno = err; return -1; }
-            if (report) *report = (WQNoLinksReport){ .walkError = err, .singleOpen = YES };
             return single;
         }
         fd = next;
@@ -110,16 +95,6 @@ static inline int WQOpenDirectoryNoLinksReport(NSString *path, int flags, WQNoLi
     close(fd);
     if (result < 0) errno = err;
     return result;
-}
-
-static inline int WQOpenDirectoryNoLinksFlags(NSString *path, int flags)
-{
-    return WQOpenDirectoryNoLinksReport(path, flags, NULL);
-}
-
-static inline int WQOpenDirectoryNoLinks(NSString *path)
-{
-    return WQOpenDirectoryNoLinksFlags(path, O_RDONLY);
 }
 
 static inline int WQOpenRegularAt(int parent, const char *name, int flags, mode_t mode)

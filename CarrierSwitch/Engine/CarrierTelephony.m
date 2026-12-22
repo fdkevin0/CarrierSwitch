@@ -1,5 +1,4 @@
 #import "CarrierTelephony.h"
-
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -15,90 +14,83 @@ static CSDataSlotDetection *CSMakeDetection(NSInteger slot, NSString *source, NS
     return d;
 }
 
-static NSInteger CSIntegerValue(id value)
+static id _Nullable CSKey(id obj, NSString *key)
 {
-    if ([value isKindOfClass:NSNumber.class]) return [value integerValue];
-    if ([value isKindOfClass:NSString.class]) return [(NSString *)value integerValue];
+    if (!obj) return nil;
+    @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
+
+static NSInteger CSInt(id val)
+{
+    if ([val isKindOfClass:NSNumber.class]) return [val integerValue];
+    if ([val isKindOfClass:NSString.class]) return [(NSString *)val integerValue];
     return 0;
 }
 
-static id _Nullable CSSafeValueForKey(id object, NSString *key)
+static BOOL CSBool(id val)
 {
-    if (!object) return nil;
-    @try {
-        return [object valueForKey:key];
-    } @catch (__unused NSException *exception) {
-        return nil;
-    }
+    return [val isKindOfClass:NSNumber.class] && [val boolValue];
 }
 
-/// Safely invokes a private `-(id)sel:(NSError **)err` selector only when the
-/// runtime confirms both selector presence and an object-returning, 1-arg signature.
-static id _Nullable CSInvokePrivateErrorSelector(id target, SEL selector, NSError **outError, NSString **outException)
+static id _Nullable CSInvokePrivate(id target, NSString *selName, NSError **outError, NSString **outExc)
 {
-    if (!target || ![target respondsToSelector:selector]) return nil;
-    NSMethodSignature *sig = [target methodSignatureForSelector:selector];
+    SEL sel = NSSelectorFromString(selName);
+    if (!target || ![target respondsToSelector:sel]) return nil;
+    NSMethodSignature *sig = [target methodSignatureForSelector:sel];
     if (!sig || sig.numberOfArguments != 3 || sig.methodReturnType[0] != '@') return nil;
     @try {
-        typedef id (*CSObjErrFn)(id, SEL, NSError **);
-        return ((CSObjErrFn)objc_msgSend)(target, selector, outError);
-    } @catch (NSException *exception) {
-        if (outException) *outException = exception.reason ?: @"exception";
+        return ((id (*)(id, SEL, NSError **))objc_msgSend)(target, sel, outError);
+    } @catch (NSException *e) {
+        if (outExc) *outExc = e.reason ?: @"exception";
         return nil;
     }
 }
 
 static NSInteger CSFindDescriptorSlot(id node, NSString *serviceID, NSUInteger depth)
 {
-    if (!node || depth > 6) return 0;
-    if ([node isKindOfClass:NSString.class] || [node isKindOfClass:NSNumber.class] ||
-        [node isKindOfClass:NSData.class]) return 0;
+    if (!node || depth > 6 || [node isKindOfClass:NSString.class] ||
+        [node isKindOfClass:NSNumber.class] || [node isKindOfClass:NSData.class]) return 0;
 
     if ([node isKindOfClass:NSDictionary.class]) {
-        for (id key in (NSDictionary *)node) {
-            NSInteger slot = CSFindDescriptorSlot(key, serviceID, depth + 1)
-                          ?: CSFindDescriptorSlot(((NSDictionary *)node)[key], serviceID, depth + 1);
-            if (slot) return slot;
+        for (id k in (NSDictionary *)node) {
+            NSInteger s = CSFindDescriptorSlot(k, serviceID, depth + 1)
+                       ?: CSFindDescriptorSlot(((NSDictionary *)node)[k], serviceID, depth + 1);
+            if (s) return s;
         }
         return 0;
     }
     if ([node isKindOfClass:NSArray.class] || [node isKindOfClass:NSSet.class]) {
         for (id child in (id<NSFastEnumeration>)node) {
-            NSInteger slot = CSFindDescriptorSlot(child, serviceID, depth + 1);
-            if (slot) return slot;
+            NSInteger s = CSFindDescriptorSlot(child, serviceID, depth + 1);
+            if (s) return s;
         }
         return 0;
     }
 
-    id identifier = CSSafeValueForKey(node, @"identifier");
-    if ([identifier isKindOfClass:NSString.class] && [(NSString *)identifier isEqualToString:serviceID]) {
-        NSInteger slot = CSIntegerValue(CSSafeValueForKey(node, @"instance"));
-        if (slot == 1 || slot == 2) return slot;
+    id ident = CSKey(node, @"identifier");
+    if ([ident isKindOfClass:NSString.class] && [(NSString *)ident isEqualToString:serviceID]) {
+        NSInteger s = CSInt(CSKey(node, @"instance"));
+        if (s == 1 || s == 2) return s;
     }
-    id children = CSSafeValueForKey(node, @"descriptors");
-    if (children && children != node) return CSFindDescriptorSlot(children, serviceID, depth + 1);
-    return 0;
+    id children = CSKey(node, @"descriptors");
+    return (children && children != node) ? CSFindDescriptorSlot(children, serviceID, depth + 1) : 0;
 }
 
-static NSInteger CSSlotFromServiceIdentifier(NSString *serviceID)
+static NSInteger CSSlotFromServiceID(NSString *sid)
 {
-    if (serviceID.length != 16) return 0;
+    if (sid.length != 16) return 0;
     static NSCharacterSet *nonHex;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        nonHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
-    });
-    if ([serviceID rangeOfCharacterFromSet:nonHex].location != NSNotFound) return 0;
-    unsigned int value = 0;
-    NSScanner *scanner = [NSScanner scannerWithString:[serviceID substringFromIndex:8]];
-    return ([scanner scanHexInt:&value] && scanner.isAtEnd && (value == 1 || value == 2)) ? (NSInteger)value : 0;
+    dispatch_once(&once, ^{ nonHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet]; });
+    if ([sid rangeOfCharacterFromSet:nonHex].location != NSNotFound) return 0;
+    unsigned int v = 0;
+    NSScanner *sc = [NSScanner scannerWithString:[sid substringFromIndex:8]];
+    return ([sc scanHexInt:&v] && sc.isAtEnd && (v == 1 || v == 2)) ? (NSInteger)v : 0;
 }
 
 CSDataSlotDetection *CSDetectActiveDataSlot(void)
 {
     NSMutableArray<NSString *> *failures = [NSMutableArray array];
-
-    // 1. Private CoreTelephonyClient subscription API (works on modern iOS where CTCarrier is masked).
     Class clientClass = NSClassFromString(@"CoreTelephonyClient");
     id client = nil;
     if (clientClass) {
@@ -109,63 +101,46 @@ CSDataSlotDetection *CSDetectActiveDataSlot(void)
     }
 
     if (client) {
-        NSError *error = nil;
-        NSString *exc = nil;
-        id current = CSInvokePrivateErrorSelector(client, NSSelectorFromString(@"getCurrentDataSubscriptionContextSync:"), &error, &exc);
-        NSInteger currentSlot = CSIntegerValue(CSSafeValueForKey(current, @"slotID"));
-        id presentVal = CSSafeValueForKey(current, @"isSimPresent");
-        BOOL currentPresent = [presentVal isKindOfClass:NSNumber.class] ? [presentVal boolValue] : NO;
-        if ((currentSlot == 1 || currentSlot == 2) && currentPresent) {
-            return CSMakeDetection(currentSlot, @"current-data-context", @"");
+        NSError *err = nil; NSString *exc = nil;
+        id cur = CSInvokePrivate(client, @"getCurrentDataSubscriptionContextSync:", &err, &exc);
+        NSInteger slot = CSInt(CSKey(cur, @"slotID"));
+        if ((slot == 1 || slot == 2) && CSBool(CSKey(cur, @"isSimPresent"))) {
+            return CSMakeDetection(slot, @"current-data-context", @"");
         }
-        if (exc) [failures addObject:exc];
-        else if (error) [failures addObject:error.localizedDescription ?: @"current-data error"];
+        if (exc ?: err.localizedDescription) [failures addObject:exc ?: err.localizedDescription];
 
-        error = nil; exc = nil;
-        id subInfo = CSInvokePrivateErrorSelector(client, NSSelectorFromString(@"getSubscriptionInfoWithError:"), &error, &exc);
-        if (exc) [failures addObject:exc];
-        else if (error) [failures addObject:error.localizedDescription ?: @"subscriptions error"];
+        err = nil; exc = nil;
+        id raw = CSKey(CSInvokePrivate(client, @"getSubscriptionInfoWithError:", &err, &exc), @"subscriptions");
+        if (exc ?: err.localizedDescription) [failures addObject:exc ?: err.localizedDescription];
+        NSArray *subs = [raw isKindOfClass:NSArray.class] ? raw
+                      : [raw isKindOfClass:NSSet.class] ? [(NSSet *)raw allObjects]
+                      : [raw isKindOfClass:NSDictionary.class] ? [(NSDictionary *)raw allValues] : nil;
 
-        id rawSubs = CSSafeValueForKey(subInfo, @"subscriptions");
-        NSArray *subs = [rawSubs isKindOfClass:NSArray.class] ? rawSubs
-                      : [rawSubs isKindOfClass:NSSet.class] ? [(NSSet *)rawSubs allObjects]
-                      : [rawSubs isKindOfClass:NSDictionary.class] ? [(NSDictionary *)rawSubs allValues]
-                      : nil;
         NSInteger presentCount = 0, onlySlot = 0;
         for (id ctx in subs) {
-            NSInteger slot = CSIntegerValue(CSSafeValueForKey(ctx, @"slotID"));
-            if (slot != 1 && slot != 2) continue;
-            id simPresent = CSSafeValueForKey(ctx, @"isSimPresent");
-            if (![simPresent isKindOfClass:NSNumber.class] || ![simPresent boolValue]) continue;
+            NSInteger s = CSInt(CSKey(ctx, @"slotID"));
+            if ((s != 1 && s != 2) || !CSBool(CSKey(ctx, @"isSimPresent"))) continue;
             presentCount++;
-            onlySlot = slot;
-            id preferred = CSSafeValueForKey(ctx, @"userDataPreferred");
-            if ([preferred isKindOfClass:NSNumber.class] && [preferred boolValue]) {
-                return CSMakeDetection(slot, @"data-preferred-subscription", @"");
-            }
+            onlySlot = s;
+            if (CSBool(CSKey(ctx, @"userDataPreferred"))) return CSMakeDetection(s, @"data-preferred-subscription", @"");
         }
         if (presentCount == 1) return CSMakeDetection(onlySlot, @"single-present-subscription", @"");
         if (presentCount > 1) [failures addObject:@"multiple subscriptions, no data-preferred flag"];
     }
 
-    // 2. Fallback: CTTelephonyNetworkInfo descriptors + dataServiceIdentifier.
     static id sharedInfo;
     static dispatch_once_t infoOnce;
     dispatch_once(&infoOnce, ^{
-        Class infoClass = NSClassFromString(@"CTTelephonyNetworkInfo");
-        if (infoClass) {
-            @try { sharedInfo = [[infoClass alloc] init]; }
-            @catch (__unused NSException *e) { sharedInfo = nil; }
-        }
+        Class cls = NSClassFromString(@"CTTelephonyNetworkInfo");
+        if (cls) { @try { sharedInfo = [[cls alloc] init]; } @catch (__unused NSException *e) {} }
     });
-    id serviceID = CSSafeValueForKey(sharedInfo, @"dataServiceIdentifier");
-    if ([serviceID isKindOfClass:NSString.class] && [(NSString *)serviceID length] > 0) {
-        NSInteger slot = CSFindDescriptorSlot(CSSafeValueForKey(sharedInfo, @"descriptors"), serviceID, 0);
-        if (slot == 1 || slot == 2) return CSMakeDetection(slot, @"network-info-descriptor", @"");
-        slot = CSSlotFromServiceIdentifier(serviceID);
-        if (slot == 1 || slot == 2) return CSMakeDetection(slot, @"service-identifier-instance", @"");
+    id sid = CSKey(sharedInfo, @"dataServiceIdentifier");
+    if ([sid isKindOfClass:NSString.class] && [(NSString *)sid length] > 0) {
+        NSInteger s = CSFindDescriptorSlot(CSKey(sharedInfo, @"descriptors"), sid, 0);
+        if (s == 1 || s == 2) return CSMakeDetection(s, @"network-info-descriptor", @"");
+        s = CSSlotFromServiceID(sid);
+        if (s == 1 || s == 2) return CSMakeDetection(s, @"service-identifier-instance", @"");
     }
 
-    return CSMakeDetection(0, @"unknown",
-                           failures.count ? [failures componentsJoinedByString:@"; "] : @"no data subscription context");
+    return CSMakeDetection(0, @"unknown", failures.count ? [failures componentsJoinedByString:@"; "] : @"no data subscription context");
 }
