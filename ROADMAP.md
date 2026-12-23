@@ -17,19 +17,18 @@ CarrierSwitch 是一个给双卡 iPhone 用的 Carrier Bundle 符号链接切换
 
 ## 当前能力
 
-- 原生 SwiftUI 界面（`NavigationStack` / `Form` / `Picker` / `Toggle` / `LabeledContent`），支持英文、简体中文、繁體中文
-- 卡 1 / 卡 2 独立切换，CMCC / CMHK / CTM / NonPublic 四个目标
+- 原生 SwiftUI 界面（`@Observable` / `NavigationStack` / `Form` / `ContentUnavailableView` / `ShareLink`），支持英文、简体中文、繁體中文
+- 卡 1 / 卡 2 独立切换，CMCC / CMHK / CTM / NonPublic 四个目标，点选直接确认切换
 - 当前蜂窝数据卡自动识别，失败时回退手动
-- `BundleLinks` 允许写入开关与切换后自动锁定（`0555`）
-- 按卡槽隔离的自动备份（仅保留最新一份）、恢复、手动备份保护、单独删除与批量清理
+- `BundleLinks` 目录锁开关（`0555` / `0755`）与切换后自动锁定，锁定时自动临时解锁完成切换
+- 按卡槽隔离的自动备份（仅保留最新一份）、恢复、手动备份保护、左滑/编辑删除与批量清理
 - 本地 Swift Package `Packages/WQAccess`（`worse_query` 优先、`hotd0g` 回退）以及无沙盒 TrollStore 变体
-- 诊断页（环境状态、访问日志与一键复制）
+- 诊断页（环境状态、访问日志、访问缓存重置与自动脱敏分享导出）
 
 ## 后续方向
 
 1. **真机兼容性矩阵**：按 iPhone 型号、iOS 版本、worse_query / hotd0g 路线记录成功与失败，不收集个人设备标识。
-2. **诊断脱敏提示**：导出或复制诊断信息时提醒检查敏感字段。
-3. **持续维护 `Packages/WQAccess` 上游同步**：跟进新 iOS 版本的 `worse_query` / `hotd0g` 兼容变更。
+2. **持续维护 `Packages/WQAccess` 上游同步**：跟进新 iOS 版本的 `worse_query` / `hotd0g` 兼容变更。
 
 ## 非目标
 
@@ -43,4 +42,4 @@ CarrierSwitch 是一个给双卡 iPhone 用的 Carrier Bundle 符号链接切换
 
 - 语义化版本：`MAJOR.MINOR.PATCH`，Xcode project 另带 build number，发布 tag 为 `vX.Y.Z`。
 - GitHub Release 附件：`CarrierSwitch.ipa`、`CarrierSwitch-hotd0g-only.ipa`、`CarrierSwitch-trollstore.tipa`、`SHA256SUMS.txt`。
-- 发版前运行 `swift test --package-path Packages/WQAccess`、`CarrierSwitchTests` 单元测试、`CarrierSwitchUITests` 与 Release arm64 构建校验。
+- 发版前运行 `./Scripts/test.sh all` 与 `./Scripts/build_ipa.sh` 构建校验。

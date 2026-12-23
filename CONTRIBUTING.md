@@ -11,21 +11,14 @@
 
 ## 本地验证
 
-需要 Xcode 27.x（工程文件 `CarrierSwitch.xcodeproj` 由 `xcrun xcodeproj` 维护，不依赖 XcodeGen）。
+需要 Xcode 27.x（工程文件 `CarrierSwitch.xcodeproj` 由 `xcrun xcodeproj` 维护，不依赖 XcodeGen）：
 
 ```bash
-swift test --package-path Packages/WQAccess
-xcodebuild test -project CarrierSwitch.xcodeproj -scheme CarrierSwitchTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
-```
+# 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
+./Scripts/test.sh unit
 
-UI 测试需要已启动的模拟器：
-
-```bash
-xcodebuild test \
-  -project CarrierSwitch.xcodeproj -scheme CarrierSwitch \
-  -destination 'platform=iOS Simulator,id=<UDID>' \
-  -derivedDataPath .build/DerivedData \
-  CODE_SIGNING_ALLOWED=NO
+# 全量测试（含 en + zh-Hans 双语端到端 UI 测试）
+./Scripts/test.sh all
 ```
 
 如果修改了文件引擎或状态机逻辑，请同步补充 `Tests/EngineTests/` 单元测试；若修改了界面，请检查 `Docs/` 中的截图是否需要更新。

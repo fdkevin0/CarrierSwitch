@@ -54,15 +54,14 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 ## 使用步骤
 
 1. 在系统「设置 → 蜂窝网络 → 蜂窝数据」中选好当前数据卡。
-2. 打开 CarrierSwitch，App 会尝试自动识别当前蜂窝数据卡；也可在顶部分段控件手动切换**卡 1 / 卡 2**。
-3. 若 `BundleLinks` 当前处于锁定（`0555`）状态，先打开「允许写入」开关解锁至 `0755`。
-4. 在「切换目标」中选择目标配置，点击底部主按钮并在确认弹窗中确认。
-5. 看到「切换完成」后**重启 iPhone** 使新配置生效。
+2. 打开 CarrierSwitch，App 会自动识别当前蜂窝数据卡；也可通过顶部**卡 1 / 卡 2** 分段栏手动切换。
+3. 在「运营商配置」中，当前生效项带有蓝色勾选标记；直接轻点目标配置并在弹窗中确认即可切换（若目录处于 `0555` 锁定状态，会自动临时解锁并在切换后重新锁定）。
+4. 看到结果弹窗后**重启 iPhone** 使新配置生效。
 
 ## 备份与安全保护
 
 * **按卡槽隔离，仅留最新自动备份**：每次切换前把当前符号链接重命名为 `CarrierNBundle.bundle.carrierswitch-….bak`，新链接回读校验通过后再清理该卡更早的自动备份。手动备份不会被自动删除。
-* **灵活管理与恢复**：可在主页一键恢复最近备份，或进入「全部备份」恢复任意记录、通过「编辑」/左滑/长按删除单条备份，或一键清理旧自动备份。
+* **原生列表管理**：进入「全部备份」后，轻点备份或右滑即可恢复，左滑或点击「编辑」可删除单条备份，支持一键清理旧自动备份。
 * **安全边界**：当前路径非符号链接时拒绝修改；命名冲突时拒绝覆盖；锁定 `0555` 前执行 `chmod` 探测以降低无法解锁风险；写入后回读校验，失败自动按 inode 身份回滚；无网络请求与遥测。
 * **若锁在 `0555` 后无法解锁**：在文件管理器中将 `/private/var/mobile/Library/Carrier Bundles/BundleLinks` 权限改回 `0755` 后再操作。
 
@@ -77,35 +76,26 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 需要 Xcode 27.x：
 
 ```bash
-# 1. 本地 WQAccess 包测试
-swift test --package-path Packages/WQAccess
+# 1. 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
+./Scripts/test.sh unit
 
-# 2. 主机端引擎与状态机单元测试
-xcodebuild test -project CarrierSwitch.xcodeproj -scheme CarrierSwitchTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+# 2. 全量测试（WQAccess + iOS Simulator Unit & UI Tests，覆盖 en + zh-Hans）
+./Scripts/test.sh all
 
 # 3. 打包三套 arm64 产物到 dist/
 ./Scripts/build_ipa.sh
 ```
 
-模拟器 UI 端到端测试：
-
-```bash
-xcodebuild test \
-  -project CarrierSwitch.xcodeproj -scheme CarrierSwitch \
-  -destination 'platform=iOS Simulator,id=<UDID>' \
-  -derivedDataPath .build/DerivedData \
-  CODE_SIGNING_ALLOWED=NO
-```
-
 ## 目录结构
 
-* `CarrierSwitch/App/`：SwiftUI 界面与 App 入口
-* `CarrierSwitch/Model/`：`CarrierSwitchModel` 状态机与并发调度
+* `CarrierSwitch/App/`：SwiftUI 原生界面、App 入口与 `#if DEBUG` 测试夹具
+* `CarrierSwitch/Shared/`：App 与 UI 测试共享的无障碍标识符与启动契约
+* `CarrierSwitch/Model/`：`@Observable` 状态机与并发调度
 * `CarrierSwitch/Engine/`：POSIX 符号链接事务引擎与 CoreTelephony 槽位探测
 * `CarrierSwitch/Localizable.xcstrings`：`en` / `zh-Hans` / `zh-Hant` 本地化字符串目录
 * `Packages/WQAccess/`：本地 Swift Package（精简版 `worse_query` + `hotd0g` 访问层）
-* `Tests/`：macOS 单元测试与 iOS Simulator 端到端 UI 测试
-* `Scripts/build_ipa.sh`：arm64 构建与三种 Entitlements 打包脚本
+* `Tests/`：Swift Testing 单元测试、端到端 XCUITest 与 Xcode Test Plans
+* `Scripts/`：统一测试入口（`test.sh`）与 arm64 多产物打包脚本（`build_ipa.sh`）
 * `Docs/`：架构文档与截图
 
 ## 项目文档
