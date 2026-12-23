@@ -2,7 +2,7 @@
 # Unified test runner for CarrierSwitch.
 # Usage:
 #   ./Scripts/test.sh unit   # WQAccess package tests + iOS Simulator Unit Test Plan
-#   ./Scripts/test.sh all    # WQAccess package tests + Full Test Plan (Unit + UI, en + zh-Hans)
+#   ./Scripts/test.sh all    # WQAccess package tests + Full Test Plan (Unit + UI)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)

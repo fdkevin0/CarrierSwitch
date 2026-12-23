@@ -79,7 +79,7 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 # 1. 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
 ./Scripts/test.sh unit
 
-# 2. 全量测试（WQAccess + iOS Simulator Unit & UI Tests，覆盖 en + zh-Hans）
+# 2. 全量测试（WQAccess + iOS Simulator Unit & UI Tests）
 ./Scripts/test.sh all
 
 # 3. 打包三套 arm64 产物到 dist/

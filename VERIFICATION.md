@@ -8,7 +8,7 @@
 # 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
 ./Scripts/test.sh unit
 
-# 全量验证（WQAccess + iOS Simulator Unit & UI Tests，覆盖 en + zh-Hans）
+# 全量验证（WQAccess + iOS Simulator Unit & UI Tests）
 ./Scripts/test.sh all
 
 # 构建并校验三套 arm64 发行产物
@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | Tier 1 — 访问层包测试 | `swift test --package-path Packages/WQAccess` | 路径规范化、不支持路径拒绝、`hotd0g` 基线状态与日志写入 |
 | Tier 1 — 引擎与状态机单元测试 | `Unit.xctestplan`（iOS Simulator，Swift Testing） | 真实符号链接读写与回滚、锁前探测、自动解锁切换、按卡隔离、自动清理与手动备份保护、参数化非法输入校验、`BackupRecord` v2 反序列化兼容、iOS CoreTelephony 探测边界 |
-| Tier 2 — 端到端 UI 测试 | `Full.xctestplan`（iOS Simulator，`en` + `zh-Hans`） | 直接点选目标切换与结果 Sheet、自动识别数据卡与切回快捷操作、锁定目录态切换与手动解锁、清理旧自动备份与左滑删除单条备份、无权限 `ContentUnavailableView` 与诊断页 `ShareLink` 导出 |
+| Tier 2 — 端到端 UI 测试 | `Full.xctestplan`（iOS Simulator） | Ready 全链路（数据卡自动识别与切回、清理旧自动备份、左滑删除手动备份、点击恢复、锁定态切换与手动锁开关）、无权限 `ContentUnavailableView` 与诊断页 `ShareLink` / 重置缓存 |
 | Release 产物构建 | `./Scripts/build_ipa.sh` | arm64 Release 编译、`codesign --verify --deep --strict`、三套 Entitlements 断言与 `SHA256SUMS` |
 
 ## 真机边界说明

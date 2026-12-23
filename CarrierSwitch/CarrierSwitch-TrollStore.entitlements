@@ -8,8 +8,6 @@
 	<string>$(CARRIERSWITCH_TROLLSTORE_TEAM_ID)</string>
 	<key>com.apple.private.security.no-sandbox</key>
 	<true/>
-	<key>com.apple.private.security.storage.AppDataContainers</key>
-	<true/>
 	<key>platform-application</key>
 	<true/>
 </dict>

@@ -24,12 +24,7 @@ struct CarrierSwitchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if isUnitTestHost {
-                Color.clear
-            } else {
-                ContentView()
-                    .environment(model)
-            }
+            if isUnitTestHost { Color.clear } else { ContentView().environment(model) }
         }
     }
 }

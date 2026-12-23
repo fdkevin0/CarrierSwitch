@@ -93,16 +93,6 @@
         }
       }
     },
-    "%@ · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ · %2$@"
-          }
-        }
-      }
-    },
     "A backup of %@'s %@ will appear here after switching.": {
       "extractionState": "manual",
       "localizations": {

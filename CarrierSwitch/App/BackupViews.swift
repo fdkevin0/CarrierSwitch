@@ -1,23 +1,13 @@
 import SwiftUI
 
 private enum BackupAlert {
-    case restore(BackupItem)
-    case delete([BackupItem])
-    case cleanUp([BackupItem])
-    case problem(ModelAlert)
-
+    case restore(BackupItem), delete([BackupItem]), cleanUp([BackupItem]), problem(ModelAlert)
     var title: String {
         switch self {
-        case .restore:
-            return String(localized: .restoreBackup)
-        case .delete(let items):
-            return items.count == 1
-                ? String(localized: .deleteBackup)
-                : String(localized: .deleteBackups(items.count))
-        case .cleanUp(let items):
-            return String(localized: .deleteOldBackups(items.count))
-        case .problem(let alert):
-            return alert.title
+        case .restore: String(localized: .restoreBackup)
+        case .delete(let items): items.count == 1 ? String(localized: .deleteBackup) : String(localized: .deleteBackups(items.count))
+        case .cleanUp(let items): String(localized: .deleteOldBackups(items.count))
+        case .problem(let alert): alert.title
         }
     }
 }
@@ -37,163 +27,77 @@ struct AllBackupsView: View {
             } else {
                 List {
                     Section {
-                        ForEach(model.backups) { item in
-                            backupRow(item)
-                        }
-                        .onDelete { offsets in
-                            let targets = offsets.compactMap { index in
-                                model.backups.indices.contains(index) ? model.backups[index] : nil
+                        ForEach(model.backups) { backupRow($0) }
+                            .onDelete { offsets in
+                                let targets = offsets.compactMap { model.backups.indices.contains($0) ? model.backups[$0] : nil }
+                                if !targets.isEmpty { activeAlert = .delete(targets) }
                             }
-                            if !targets.isEmpty {
-                                activeAlert = .delete(targets)
-                            }
-                        }
-                    } footer: {
-                        Text(.tapABackupToRestoreOnlyTheLatestAutomaticBackupIsKeptPerSlotManualBackupsAreNeverRemovedAutomatically)
-                    }
+                    } footer: { Text(.tapABackupToRestoreOnlyTheLatestAutomaticBackupIsKeptPerSlotManualBackupsAreNeverRemovedAutomatically) }
 
                     if !model.oldAutomaticBackups.isEmpty {
                         Section {
-                            Button(role: .destructive) {
-                                activeAlert = .cleanUp(model.oldAutomaticBackups)
-                            } label: {
-                                Label(
-                                    .deleteOldAutomaticBackups(model.oldAutomaticBackups.count),
-                                    systemImage: "trash"
-                                )
+                            Button(role: .destructive) { activeAlert = .cleanUp(model.oldAutomaticBackups) } label: {
+                                Label(.deleteOldAutomaticBackups(model.oldAutomaticBackups.count), systemImage: "trash")
                             }
-                            .accessibilityIdentifier(AccessibilityID.deleteOldBackupsButton)
-                            .disabled(model.isWorking)
+                            .accessibilityIdentifier(AccessibilityID.deleteOldBackupsButton).disabled(model.isWorking)
                         }
                     }
                 }
             }
         }
-        .navigationTitle(.allBackups)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(.allBackups).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !model.backups.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    EditButton()
-                        .disabled(model.isWorking)
-                }
-            }
+            if !model.backups.isEmpty { ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(model.isWorking) } }
         }
-        .alert(
-            activeAlert?.title ?? "",
-            isPresented: Binding(
-                get: { activeAlert != nil },
-                set: { if !$0 { activeAlert = nil } }
-            ),
-            presenting: activeAlert
-        ) { alert in
+        .alert(activeAlert?.title ?? "", isPresented: .isPresent($activeAlert), presenting: activeAlert) { alert in
             switch alert {
             case .restore(let item):
                 Button(.cancel, role: .cancel) {}
-                Button(.restore) { model.restoreBackup(named: item.name) }
+                Button(.restore) { Task { await model.restoreBackup(named: item.name) } }
             case .delete(let items), .cleanUp(let items):
                 Button(.cancel, role: .cancel) {}
-                Button(.delete, role: .destructive) { delete(items) }
-            case .problem:
-                Button(.ok, role: .cancel) {}
+                Button(.delete, role: .destructive) {
+                    Task { if let problem = await model.deleteBackups(named: items.map(\.name)) { activeAlert = .problem(problem) } }
+                }
+            case .problem: Button(.ok, role: .cancel) {}
             }
         } message: { alert in
             switch alert {
-            case .restore(let item):
-                Text(model.restoreConfirmationMessage(for: item))
-            case .delete(let items):
-                Text(deleteMessage(for: items))
-            case .cleanUp:
-                Text(.keepOnlyTheLatestAutomaticBackupForManualBackupsAndTheActiveConfigurationAreNotAffected(model.selectedSlot.title))
-            case .problem(let problem):
-                Text(problem.message)
-            }
-        }
-    }
-
-    private func delete(_ items: [BackupItem]) {
-        Task {
-            if let problem = await model.deleteBackups(named: items.map(\.name)) {
-                activeAlert = .problem(problem)
+            case .restore(let item): Text(model.restoreConfirmationMessage(for: item))
+            case .delete(let items): Text(deleteMessage(for: items))
+            case .cleanUp: Text(.keepOnlyTheLatestAutomaticBackupForManualBackupsAndTheActiveConfigurationAreNotAffected(model.selectedSlot.title))
+            case .problem(let problem): Text(problem.message)
             }
         }
     }
 
     private func deleteMessage(for items: [BackupItem]) -> String {
-        if items.count == 1, let item = items.first {
-            let summary = CarrierDescriptor.describe(item.target).summary
-            let base = String(localized: .deleteTheBackupPointingToThisCannotBeUndoneYourActiveConfigurationIsNotAffected(summary))
-            let extra = model.backups.count == 1
-                ? "\n\n" + String(localized: .thisIsTheOnlyRemainingBackupForThisSlot)
-                : ""
-            return base + extra
+        guard items.count == 1, let item = items.first else {
+            return String(localized: .deleteSelectedBackupsThisCannotBeUndoneYourActiveConfigurationIsNotAffected(items.count))
         }
-        return String(localized: .deleteSelectedBackupsThisCannotBeUndoneYourActiveConfigurationIsNotAffected(items.count))
+        let base = String(localized: .deleteTheBackupPointingToThisCannotBeUndoneYourActiveConfigurationIsNotAffected(CarrierDescriptor.describe(item.target).summary))
+        return model.backups.count == 1 ? base + "\n\n" + String(localized: .thisIsTheOnlyRemainingBackupForThisSlot) : base
     }
 
     private func backupRow(_ item: BackupItem) -> some View {
-        let descriptor = CarrierDescriptor.describe(item.target)
-        let kindLabel = item.automatic ? String(localized: .automatic) : String(localized: .manual)
-        let timestamp = model.backupCreatedDate(for: item).formatted(.dateTime.year().month().day().hour().minute())
-
-        return Button {
-            activeAlert = .restore(item)
-        } label: {
+        let kind = item.automatic ? String(localized: .automatic) : String(localized: .manual)
+        let date = model.backupCreatedDate(for: item).formatted(.dateTime.year().month().day().hour().minute())
+        return Button { activeAlert = .restore(item) } label: {
             HStack {
                 VStack(alignment: .leading) {
-                    Text(descriptor.summary)
-                        .foregroundStyle(.primary)
-                    Text(verbatim: "\(kindLabel) · \(timestamp)")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text(item.name)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    Text(CarrierDescriptor.describe(item.target).summary).foregroundStyle(.primary)
+                    Text(verbatim: "\(kind) · \(date)").font(.footnote).foregroundStyle(.secondary)
+                    Text(item.name).font(.caption2.monospaced()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                Image(systemName: "arrow.uturn.backward")
-                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "arrow.uturn.backward").foregroundStyle(Color.accentColor)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(model.isWorking)
-        .accessibilityIdentifier(AccessibilityID.backupRow(item.name))
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button {
-                activeAlert = .restore(item)
-            } label: {
-                Label(.restore, systemImage: "arrow.uturn.backward")
-            }
-            .tint(.accentColor)
-            .disabled(model.isWorking)
-            .accessibilityIdentifier(AccessibilityID.swipeRestoreButton)
-        }
+        .buttonStyle(.plain).disabled(model.isWorking).accessibilityIdentifier(AccessibilityID.backupRow(item.name))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                activeAlert = .delete([item])
-            } label: {
-                Label(.delete, systemImage: "trash")
-            }
-            .disabled(model.isWorking)
-            .accessibilityIdentifier(AccessibilityID.swipeDeleteButton)
-        }
-        .contextMenu {
-            Button {
-                activeAlert = .restore(item)
-            } label: {
-                Label(.restore, systemImage: "arrow.uturn.backward")
-            }
-            .disabled(model.isWorking)
-
-            Button(role: .destructive) {
-                activeAlert = .delete([item])
-            } label: {
-                Label(.delete, systemImage: "trash")
-            }
-            .disabled(model.isWorking)
+            Button(role: .destructive) { activeAlert = .delete([item]) } label: { Label(.delete, systemImage: "trash") }
+                .disabled(model.isWorking).accessibilityIdentifier(AccessibilityID.swipeDeleteButton)
         }
     }
 }
