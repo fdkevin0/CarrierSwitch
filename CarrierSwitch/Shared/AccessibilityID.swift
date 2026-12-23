@@ -15,8 +15,13 @@ enum AccessibilityID {
     static let summaryDoneButton = "summary-done-button"
     static let swipeDeleteButton = "swipe-delete-button"
 
-    static func targetRow(_ rawTarget: String) -> String { "target-row-\(rawTarget)" }
-    static func backupRow(_ name: String) -> String { "backup-row-\(name)" }
+    static func targetRow(_ rawTarget: String) -> String {
+        "target-row-\(rawTarget)"
+    }
+
+    static func backupRow(_ name: String) -> String {
+        "backup-row-\(name)"
+    }
 }
 
 enum UITestLaunch {
@@ -26,5 +31,8 @@ enum UITestLaunch {
     static let lockedKey = "CARRIERSWITCH_TEST_LOCKED"
     static let backupsKey = "CARRIERSWITCH_TEST_BACKUPS"
 
-    enum Scenario: String { case ready, needsAccess = "needs-access" }
+    enum Scenario: String {
+        case ready
+        case needsAccess = "needs-access"
+    }
 }

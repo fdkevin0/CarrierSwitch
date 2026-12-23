@@ -1,72 +1,149 @@
 import Darwin
 import Foundation
 import Testing
+import WQAccess
+
 @testable import CarrierSwitch
 
 final class TestWorkspace {
-    let root: String
-    let links: String
-    let cmcc: String
-    let cmhk: String
-    let ctm: String
-    let nonPublic: String
+    let root: POSIXPath
+    let links: POSIXPath
+    let cmcc: POSIXPath
+    let cmhk: POSIXPath
+    let ctm: POSIXPath
+    let nonPublic: POSIXPath
+    let engine: CarrierEngine
     let defaultsSuite: String
     let defaults: UserDefaults
 
     init(_ name: String) throws {
         let fm = FileManager.default
-        let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("CarrierSwitchTests-\(name)-\(UUID().uuidString)")
-        try fm.createDirectory(atPath: tmp, withIntermediateDirectories: true)
+        let tempRoot = try #require(POSIXPath(NSTemporaryDirectory()))
+        let tmp = try #require(tempRoot.appending("CarrierSwitchTests-\(name)-\(UUID().uuidString)"))
+        try fm.createDirectory(atPath: tmp.rawValue, withIntermediateDirectories: true)
+
         var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-        root = realpath(tmp, &buf).map { String(cString: $0) } ?? tmp
-        links = (root as NSString).appendingPathComponent("BundleLinks")
-        cmcc = (root as NSString).appendingPathComponent("CMCC_cn.bundle")
-        cmhk = (root as NSString).appendingPathComponent("CMCC_hk.bundle")
-        ctm = (root as NSString).appendingPathComponent("CTM_mo.bundle")
-        nonPublic = (root as NSString).appendingPathComponent("NonPublicNetwork.bundle")
+        let resolvedRaw = realpath(tmp.rawValue, &buf).map { String(cString: $0) } ?? tmp.rawValue
+        root = try #require(POSIXPath(resolvedRaw))
+        links = try #require(root.appending("BundleLinks"))
+        cmcc = try #require(root.appending(CarrierTarget.cmcc.primaryBundleFileName))
+        cmhk = try #require(root.appending(CarrierTarget.cmhk.primaryBundleFileName))
+        ctm = try #require(root.appending(CarrierTarget.ctm.primaryBundleFileName))
+        nonPublic = try #require(root.appending(CarrierTarget.nonPublic.primaryBundleFileName))
+        engine = CarrierEngine(directory: links)
 
         for dir in [links, cmcc, cmhk, ctm, nonPublic] {
-            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            chmod(dir, mode_t(DirectoryMode.writable))
+            try fm.createDirectory(atPath: dir.rawValue, withIntermediateDirectories: true)
+            chmod(dir.rawValue, mode_t(DirectoryMode.writable.rawValue))
         }
+
         defaultsSuite = "\(Bundle.main.bundleIdentifier ?? "carrierswitch").tests.\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: defaultsSuite))
     }
 
     deinit {
-        chmod(links, mode_t(DirectoryMode.writable))
-        try? FileManager.default.removeItem(atPath: root)
+        chmod(links.rawValue, mode_t(DirectoryMode.writable.rawValue))
+        try? FileManager.default.removeItem(atPath: root.rawValue)
         defaults.removePersistentDomain(forName: defaultsSuite)
     }
 
-    var targetRoots: [CarrierTarget: [String]] { [.cmcc: [cmcc], .cmhk: [cmhk], .ctm: [ctm], .nonPublic: [nonPublic]] }
-    func linkPath(_ name: String) -> String { (links as NSString).appendingPathComponent(name) }
-    func createSymlink(target: String, linkName: String) { #expect(symlink(target, linkPath(linkName)) == 0) }
-    func readSymlink(_ linkName: String) -> String? { try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath(linkName)) }
-    func backupNames(for link: String = CarrierPaths.carrier1) -> [String] { CarrierEngine.inspect(directoryPath: links, linkName: link).backups.map(\.name) }
-
-    func switchLink(to target: String, backup: String, link: String = CarrierPaths.carrier1, lock: Bool = false) -> OperationResult {
-        CarrierEngine.switchLink(directoryPath: links, linkName: link, targets: [target], backupName: backup, lockDirectory: lock)
+    var targetRoots: [CarrierTarget: [POSIXPath]] {
+        [
+            .cmcc: [cmcc],
+            .cmhk: [cmhk],
+            .ctm: [ctm],
+            .nonPublic: [nonPublic],
+        ]
     }
 
-    func restore(_ backup: String, link: String = CarrierPaths.carrier1, mode: UInt32 = DirectoryMode.writable) -> OperationResult {
-        CarrierEngine.restoreBackup(directoryPath: links, linkName: link, backupName: backup, restoreDirectoryMode: mode)
+    func linkPath(_ name: String) throws -> POSIXPath {
+        try #require(links.appending(name))
     }
 
-    func deleteBackups(_ names: [String], link: String = CarrierPaths.carrier1) -> OperationResult {
-        CarrierEngine.deleteBackups(directoryPath: links, linkName: link, backupNames: names)
+    func createSymlink(target: POSIXPath, linkName: String) throws {
+        let path = try linkPath(linkName)
+        #expect(symlink(target.rawValue, path.rawValue) == 0)
+    }
+
+    func createSymlink(target: POSIXPath, slot: CarrierSlot) throws {
+        try createSymlink(target: target, linkName: slot.linkName)
+    }
+
+    func readSymlink(_ name: String) -> String? {
+        guard let path = links.appending(name) else {
+            return nil
+        }
+        return try? FileManager.default.destinationOfSymbolicLink(atPath: path.rawValue)
+    }
+
+    func readSymlink(_ slot: CarrierSlot) -> String? {
+        readSymlink(slot.linkName)
+    }
+
+    func backupNames(for slot: CarrierSlot = .one) -> [String] {
+        engine.inspect(slot: slot).backups.map(\.name)
+    }
+
+    func switchLink(
+        to target: POSIXPath,
+        backup: String,
+        slot: CarrierSlot = .one,
+        lock: Bool = false
+    ) -> OperationResult {
+        engine.switchLink(slot: slot, targets: [target], backupName: backup, lockDirectory: lock)
+    }
+
+    func restore(
+        _ backup: String,
+        slot: CarrierSlot = .one,
+        mode: DirectoryMode = .writable
+    ) -> OperationResult {
+        engine.restoreBackup(slot: slot, backupName: backup, restoreDirectoryMode: mode)
+    }
+
+    func deleteBackups(_ names: [String], slot: CarrierSlot = .one) -> OperationResult {
+        engine.deleteBackups(slot: slot, backupNames: names)
     }
 
     @MainActor
     func makeModel(
-        detectedSlot: CarrierSlot? = .one, persistPreferences: Bool = true,
-        initialSlot: CarrierSlot? = nil, initialBackupRecords: [BackupRecord]? = nil
+        detectedSlot: CarrierSlot? = .one,
+        persistPreferences: Bool = true,
+        initialBackupRecords: [BackupRecord]? = nil,
+        dataServiceID: String? = "test-slot",
+        accessSnapshot: AccessSnapshot = AccessSnapshot(
+            worseQueryAvailable: false,
+            appGroup: nil,
+            hotdogStatus: "unit-test",
+            hotdogCarrierState: .missing,
+            logTail: ""
+        ),
+        detectDataSlot: (@Sendable () -> DataSlotDetection)? = nil,
+        resetAccessCache: @escaping @Sendable () -> String? = { nil }
     ) -> CarrierSwitchModel {
-        CarrierSwitchModel(
-            directory: links, targetRoots: targetRoots, defaults: defaults, persistPreferences: persistPreferences,
-            initialSlot: initialSlot, initialBackupRecords: initialBackupRecords,
-            detectDataSlot: { DataSlotDetection(slot: detectedSlot, source: "unit-test", detail: detectedSlot.map { "slot-\($0.rawValue)" } ?? "none") },
-            deviceDescription: { "Test-Device" }, dataServiceIdentifier: { "test-slot" }
+        let detector =
+            detectDataSlot
+            ?? {
+                DataSlotDetection(
+                    slot: detectedSlot,
+                    source: "unit-test",
+                    detail: detectedSlot.map { "slot-\($0.rawValue)" } ?? "none"
+                )
+            }
+        let environment = CarrierSwitchModel.Environment(
+            detectDataSlot: detector,
+            deviceDescription: "Test-Device",
+            dataServiceIdentifier: { dataServiceID },
+            captureAccessSnapshot: { _ in accessSnapshot },
+            setTransferFolder: { _ in false },
+            resetAccessCache: resetAccessCache
+        )
+        return CarrierSwitchModel(
+            directory: links,
+            targetRoots: targetRoots,
+            defaults: persistPreferences ? defaults : nil,
+            initialBackupRecords: initialBackupRecords,
+            environment: environment
         )
     }
 }

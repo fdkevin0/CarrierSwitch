@@ -9,7 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 FOUNDATION_EXPORT CSDataSlotDetection *CSDetectActiveDataSlot(void);
-FOUNDATION_EXPORT NSInteger CSSlotFromServiceID(NSString *sid);
+FOUNDATION_EXPORT NSString *_Nullable CSCurrentDataServiceIdentifier(void);
 FOUNDATION_EXPORT NSInteger CSFindDescriptorSlot(id _Nullable node, NSString *serviceID, NSUInteger depth);
 
 NS_ASSUME_NONNULL_END

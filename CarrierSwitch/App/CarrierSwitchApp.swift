@@ -7,16 +7,16 @@ struct CarrierSwitchApp: App {
 
     init() {
         #if DEBUG
-        if UITestHarness.isRunningUnitTests {
-            _model = State(initialValue: CarrierSwitchModel(persistPreferences: false))
-            isUnitTestHost = true
-            return
-        }
-        if let testModel = UITestHarness.makeModelIfConfigured() {
-            _model = State(initialValue: testModel)
-            isUnitTestHost = false
-            return
-        }
+            if UITestHarness.isRunningUnitTests {
+                _model = State(initialValue: CarrierSwitchModel(defaults: nil))
+                isUnitTestHost = true
+                return
+            }
+            if let testModel = UITestHarness.makeModelIfConfigured() {
+                _model = State(initialValue: testModel)
+                isUnitTestHost = false
+                return
+            }
         #endif
         _model = State(initialValue: CarrierSwitchModel())
         isUnitTestHost = false
@@ -24,7 +24,12 @@ struct CarrierSwitchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if isUnitTestHost { Color.clear } else { ContentView().environment(model) }
+            if isUnitTestHost {
+                Color.clear
+            } else {
+                ContentView()
+                    .environment(model)
+            }
         }
     }
 }

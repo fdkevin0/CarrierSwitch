@@ -14,6 +14,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check Swift formatting & lint
+        run: ./Scripts/format.sh --check
       - name: Run WQAccess package tests & iOS Simulator Full Test Plan
         run: ./Scripts/test.sh all
       - name: Build iOS app (generic arm64)

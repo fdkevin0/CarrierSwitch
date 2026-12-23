@@ -1,130 +1,260 @@
 import Darwin
 import Foundation
 import Testing
+
 @testable import CarrierSwitch
 
 @Suite("CarrierEngine")
 struct CarrierEngineTests {
+    @Test("POSIXPath normalizes /var, slashes, and rejects relative or traversal paths")
+    func posixPathNormalizationAndValidation() throws {
+        let varMobile = try #require(POSIXPath("/var/mobile//Library/"))
+        #expect(varMobile.rawValue == "/private/var/mobile/Library")
+        #expect(varMobile.lastComponent == "Library")
+        #expect(varMobile.parent.rawValue == "/private/var/mobile")
+
+        #expect(POSIXPath("/var")?.rawValue == "/private/var")
+        #expect(POSIXPath("/")?.rawValue == "/")
+        #expect(POSIXPath("/")?.parent.rawValue == "/")
+        #expect(POSIXPath("relative/target") == nil)
+        #expect(POSIXPath("/a/../b") == nil)
+        #expect(POSIXPath("/a/./b") == nil)
+        #expect(POSIXPath("") == nil)
+        #expect(POSIXPath("/bad\0path") == nil)
+        #expect(varMobile.appending("sub/dir") == nil)
+        #expect(varMobile.appending("..") == nil)
+        #expect(varMobile.appending("Carrier")?.rawValue == "/private/var/mobile/Library/Carrier")
+    }
+
+    @Test("DirectoryMode encapsulates lock state, bit masks, formatting, and Codable round-trip")
+    func directoryModeBehavior() throws {
+        #expect(!DirectoryMode.writable.isLocked)
+        #expect(DirectoryMode.locked.isLocked)
+        #expect(DirectoryMode.locked.unlocked == .writable)
+        #expect(DirectoryMode.writable.octalString == "0755")
+        #expect(DirectoryMode.locked.octalString == "0555")
+        #expect(DirectoryMode(rawValue: 0).sanitizedRestoreTarget == .writable)
+        #expect(DirectoryMode(rawValue: 0o555).sanitizedRestoreTarget == .locked)
+
+        let encoded = try JSONEncoder().encode(DirectoryMode.writable)
+        #expect(String(decoding: encoded, as: UTF8.self) == "493")
+        #expect(try JSONDecoder().decode(DirectoryMode.self, from: encoded) == .writable)
+    }
+
     @Test("Switch backs up, locks, preserves lock while locked, and restore reverts link and mode")
     func switchRestoreAndLockLifecycle() throws {
         let w = try TestWorkspace("lifecycle")
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        try w.createSymlink(target: w.cmhk, slot: .one)
 
         let bak1 = "Carrier1Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak"
         let switched = w.switchLink(to: w.cmcc, backup: bak1, lock: true)
-        #expect(switched.ok && switched.error == nil && switched.warnings.isEmpty)
-        #expect(switched.lockedAfter && switched.directoryModeBefore == DirectoryMode.writable && switched.directoryModeAfter == DirectoryMode.locked)
-        #expect(switched.previousTarget == w.cmhk && switched.resultingTarget == w.cmcc)
-        #expect(w.readSymlink(CarrierPaths.carrier1) == w.cmcc && w.readSymlink(bak1) == w.cmhk)
+        #expect(switched.ok)
+        #expect(switched.error == nil)
+        #expect(switched.warnings.isEmpty)
+        #expect(switched.lockedAfter)
+        #expect(switched.directoryModeBefore == .writable)
+        #expect(switched.directoryModeAfter == .locked)
+        #expect(switched.swap?.previousTarget == w.cmhk.rawValue)
+        #expect(switched.swap?.resultingTarget == w.cmcc.rawValue)
+        #expect(switched.swap?.rollback == .notAttempted)
+        #expect(w.readSymlink(.one) == w.cmcc.rawValue)
+        #expect(w.readSymlink(bak1) == w.cmhk.rawValue)
 
         // Switching from a locked directory with lock=false preserves 0555.
         let bak2 = "Carrier1Bundle.bundle.carrierswitch-20261219-110000-BBBBBB.bak"
         let whileLocked = w.switchLink(to: w.nonPublic, backup: bak2, lock: false)
-        #expect(whileLocked.ok && whileLocked.lockedAfter && whileLocked.directoryModeAfter == DirectoryMode.locked)
-        #expect(w.readSymlink(CarrierPaths.carrier1) == w.nonPublic && w.readSymlink(bak2) == w.cmcc)
+        #expect(whileLocked.ok)
+        #expect(whileLocked.lockedAfter)
+        #expect(whileLocked.directoryModeAfter == .locked)
+        #expect(w.readSymlink(.one) == w.nonPublic.rawValue)
+        #expect(w.readSymlink(bak2) == w.cmcc.rawValue)
 
-        let restored = w.restore(bak2, mode: DirectoryMode.writable)
-        #expect(restored.ok && !restored.lockedAfter && restored.directoryModeAfter == DirectoryMode.writable)
-        #expect(w.readSymlink(CarrierPaths.carrier1) == w.cmcc)
-        let saved = try #require(restored.savedCurrentAs)
-        #expect(w.readSymlink(saved) == w.nonPublic)
-        #expect(!FileManager.default.fileExists(atPath: w.linkPath(bak2)))
+        let restored = w.restore(bak2, mode: .writable)
+        #expect(restored.ok)
+        #expect(!restored.lockedAfter)
+        #expect(restored.directoryModeAfter == .writable)
+        #expect(w.readSymlink(.one) == w.cmcc.rawValue)
+
+        let saved = try #require(restored.swap?.savedCurrentAs)
+        #expect(w.readSymlink(saved) == w.nonPublic.rawValue)
+        #expect(!FileManager.default.fileExists(atPath: try w.linkPath(bak2).rawValue))
     }
 
     @Test("Slot 2 switches and restores independently while sharing manual directory lock")
     func slotIsolationAndLockToggle() throws {
         let w = try TestWorkspace("slot-isolation")
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
-        w.createSymlink(target: w.nonPublic, linkName: CarrierPaths.carrier2)
+        try w.createSymlink(target: w.cmhk, slot: .one)
+        try w.createSymlink(target: w.nonPublic, slot: .two)
 
         let bak2 = "Carrier2Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak"
-        let switched2 = w.switchLink(to: w.cmcc, backup: bak2, link: CarrierPaths.carrier2, lock: true)
-        #expect(switched2.ok && switched2.lockedAfter)
-        #expect(w.readSymlink(CarrierPaths.carrier1) == w.cmhk && w.readSymlink(CarrierPaths.carrier2) == w.cmcc)
-        #expect(w.backupNames(for: CarrierPaths.carrier1).isEmpty && w.backupNames(for: CarrierPaths.carrier2) == [bak2])
+        let switched2 = w.switchLink(to: w.cmcc, backup: bak2, slot: .two, lock: true)
+        #expect(switched2.ok)
+        #expect(switched2.lockedAfter)
+        #expect(w.readSymlink(.one) == w.cmhk.rawValue)
+        #expect(w.readSymlink(.two) == w.cmcc.rawValue)
+        #expect(w.backupNames(for: .one).isEmpty)
+        #expect(w.backupNames(for: .two) == [bak2])
 
-        let noop = CarrierEngine.setBundleLinksLocked(directoryPath: w.links, locked: true, linkName: CarrierPaths.carrier1)
-        #expect(noop.ok && noop.lockedAfter && noop.directoryModeAfter == DirectoryMode.locked)
-        let unlock = CarrierEngine.setBundleLinksLocked(directoryPath: w.links, locked: false, linkName: CarrierPaths.carrier1)
-        #expect(unlock.ok && !unlock.lockedAfter && unlock.directoryModeAfter == DirectoryMode.writable)
-        let relock = CarrierEngine.setBundleLinksLocked(directoryPath: w.links, locked: true, linkName: CarrierPaths.carrier1)
-        #expect(relock.ok && relock.lockedAfter && relock.directoryModeAfter == DirectoryMode.locked)
+        let noop = w.engine.setBundleLinksLocked(true, slot: .one)
+        #expect(noop.ok)
+        #expect(noop.lockedAfter)
+        #expect(noop.directoryModeAfter == .locked)
 
-        let restored2 = w.restore(bak2, link: CarrierPaths.carrier2)
-        #expect(restored2.ok && !restored2.lockedAfter)
-        #expect(w.readSymlink(CarrierPaths.carrier2) == w.nonPublic && w.readSymlink(CarrierPaths.carrier1) == w.cmhk)
+        let unlock = w.engine.setBundleLinksLocked(false, slot: .one)
+        #expect(unlock.ok)
+        #expect(!unlock.lockedAfter)
+        #expect(unlock.directoryModeAfter == .writable)
+
+        let relock = w.engine.setBundleLinksLocked(true, slot: .one)
+        #expect(relock.ok)
+        #expect(relock.lockedAfter)
+        #expect(relock.directoryModeAfter == .locked)
+
+        let restored2 = w.restore(bak2, slot: .two)
+        #expect(restored2.ok)
+        #expect(!restored2.lockedAfter)
+        #expect(w.readSymlink(.two) == w.nonPublic.rawValue)
+        #expect(w.readSymlink(.one) == w.cmhk.rawValue)
     }
 
     @Test("Switch rejects missing target, backup collision, invalid arguments, and non-symlink directory")
     func switchSafetyRefusals() throws {
         let w = try TestWorkspace("refusals")
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        try w.createSymlink(target: w.cmhk, slot: .one)
 
         // Missing target on locked dir must not unlock.
-        chmod(w.links, mode_t(DirectoryMode.locked))
-        let missingTarget = (w.root as NSString).appendingPathComponent("missing")
-        let missingRes = w.switchLink(to: missingTarget, backup: "Carrier1Bundle.bundle.carrierswitch-x.bak", lock: true)
-        #expect(!missingRes.ok && missingRes.error == .targetMissing(missingTarget) && missingRes.status.directoryMode == DirectoryMode.locked)
-        #expect(w.readSymlink(CarrierPaths.carrier1) == w.cmhk)
-        chmod(w.links, mode_t(DirectoryMode.writable))
+        chmod(w.links.rawValue, mode_t(DirectoryMode.locked.rawValue))
+        let missingTarget = try #require(w.root.appending("missing"))
+        let missingRes = w.switchLink(
+            to: missingTarget,
+            backup: "Carrier1Bundle.bundle.carrierswitch-x.bak",
+            lock: true
+        )
+        #expect(!missingRes.ok)
+        #expect(missingRes.error == .targetMissing([missingTarget]))
+        #expect(missingRes.status.directoryMode == .locked)
+        #expect(w.readSymlink(.one) == w.cmhk.rawValue)
+        chmod(w.links.rawValue, mode_t(DirectoryMode.writable.rawValue))
 
         // Backup collision must not overwrite existing file.
         let collision = "Carrier1Bundle.bundle.carrierswitch-collision.bak"
-        try "sentinel".write(toFile: w.linkPath(collision), atomically: false, encoding: .utf8)
+        let collisionPath = try w.linkPath(collision)
+        try "sentinel".write(toFile: collisionPath.rawValue, atomically: false, encoding: .utf8)
         let colRes = w.switchLink(to: w.cmcc, backup: collision)
-        #expect(!colRes.ok && colRes.error == .backupExists(collision))
-        #expect(try String(contentsOfFile: w.linkPath(collision), encoding: .utf8) == "sentinel")
+        #expect(!colRes.ok)
+        #expect(colRes.error == .backupExists(collision))
+        #expect(try String(contentsOfFile: collisionPath.rawValue, encoding: .utf8) == "sentinel")
 
-        // Invalid arguments & missing backup.
-        #expect(w.switchLink(to: w.cmcc, backup: "Carrier1Bundle.bundle.cs.bak", link: "Operator9Bundle.bundle").error == .invalidLinkName("Operator9Bundle.bundle"))
+        // Invalid backup name & missing backup.
         #expect(w.switchLink(to: w.cmcc, backup: "bad/name").error == .invalidBackupName("bad/name"))
-        #expect(w.switchLink(to: "relative/target", backup: "Carrier1Bundle.bundle.cs.bak").error == .invalidPath("relative/target"))
         #expect(w.restore("Carrier1Bundle.bundle.nope.bak").error == .backupNotFound("Carrier1Bundle.bundle.nope.bak"))
 
-        // Missing directory & real directory in place of symlink.
-        let absent = CarrierEngine.inspect(directoryPath: (w.root as NSString).appendingPathComponent("none"), linkName: CarrierPaths.carrier1)
-        #expect(!absent.accessReady && !absent.directoryExists && absent.accessError == .directoryMissing)
+        // Missing active link for slot 2.
+        #expect(
+            w.switchLink(to: w.cmcc, backup: "Carrier2Bundle.bundle.carrierswitch-m.bak", slot: .two).error
+                == .linkMissing(.two)
+        )
 
-        let slot2Dir = w.linkPath(CarrierPaths.carrier2)
-        try FileManager.default.createDirectory(atPath: slot2Dir, withIntermediateDirectories: true)
-        let sentinel = (slot2Dir as NSString).appendingPathComponent("keep.txt")
-        try "keep".write(toFile: sentinel, atomically: false, encoding: .utf8)
-        #expect(CarrierEngine.inspect(directoryPath: w.links, linkName: CarrierPaths.carrier2).linkKind == .directory)
-        #expect(w.switchLink(to: w.cmcc, backup: "Carrier2Bundle.bundle.carrierswitch-n.bak", link: CarrierPaths.carrier2).error == .linkNotSymlink(CarrierPaths.carrier2))
-        #expect(FileManager.default.fileExists(atPath: sentinel))
+        // Missing directory & non-directory path.
+        let absentPath = try #require(w.root.appending("none"))
+        let absent = CarrierEngine(directory: absentPath).inspect(slot: .one)
+        #expect(!absent.accessReady)
+        #expect(!absent.directoryExists)
+        #expect(absent.accessError == .directoryMissing)
+
+        let regularFilePath = try #require(w.root.appending("not-a-dir"))
+        try "file".write(toFile: regularFilePath.rawValue, atomically: false, encoding: .utf8)
+        let notDir = CarrierEngine(directory: regularFilePath).inspect(slot: .one)
+        #expect(!notDir.accessReady)
+        #expect(notDir.accessError == .directoryNotADirectory)
+
+        // Real directory in place of symlink.
+        let slot2Dir = try w.linkPath(CarrierPaths.carrier2)
+        try FileManager.default.createDirectory(atPath: slot2Dir.rawValue, withIntermediateDirectories: true)
+        let sentinel = try #require(slot2Dir.appending("keep.txt"))
+        try "keep".write(toFile: sentinel.rawValue, atomically: false, encoding: .utf8)
+        #expect(w.engine.inspect(slot: .two).linkState == .directory)
+        #expect(
+            w.switchLink(to: w.cmcc, backup: "Carrier2Bundle.bundle.carrierswitch-n.bak", slot: .two).error
+                == .linkNotSymlink(.two)
+        )
+        #expect(FileManager.default.fileExists(atPath: sentinel.rawValue))
+    }
+
+    @Test("Restore works when active symlink is missing and updates mode when target already matches")
+    func restoreMissingAndNoOpTarget() throws {
+        let w = try TestWorkspace("restore-edge")
+        let backup = "Carrier1Bundle.bundle.bak"
+        try w.createSymlink(target: w.cmhk, linkName: backup)
+
+        // Active symlink is missing: restore activates backup directly without creating a replaced backup.
+        let fromMissing = w.restore(backup, mode: .writable)
+        #expect(fromMissing.ok)
+        #expect(fromMissing.swap?.previousTarget == nil)
+        #expect(fromMissing.swap?.resultingTarget == w.cmhk.rawValue)
+        #expect(fromMissing.swap?.savedCurrentAs == nil)
+        #expect(w.readSymlink(.one) == w.cmhk.rawValue)
+
+        // Active symlink already points to backup target: no swap needed, still unlocks directory mode.
+        let sameBackup = "Carrier1Bundle.bundle.same.bak"
+        try w.createSymlink(target: w.cmhk, linkName: sameBackup)
+        chmod(w.links.rawValue, mode_t(DirectoryMode.locked.rawValue))
+
+        let noOpSwap = w.restore(sameBackup, mode: .writable)
+        #expect(noOpSwap.ok)
+        #expect(!noOpSwap.lockedAfter)
+        #expect(noOpSwap.directoryModeAfter == .writable)
+        #expect(noOpSwap.swap?.resultingTarget == w.cmhk.rawValue)
+        #expect(noOpSwap.swap?.savedCurrentAs == nil)
+        #expect(w.readSymlink(sameBackup) == w.cmhk.rawValue)
     }
 
     @Test("Candidate resolution picks first existing target and falls back with warning when unreadable")
     func candidateResolutionAndUnverifiableTarget() throws {
         let w = try TestWorkspace("candidates")
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
-        let missing = (w.root as NSString).appendingPathComponent("not-installed.bundle")
+        try w.createSymlink(target: w.cmhk, slot: .one)
+        let missing = try #require(w.root.appending("not-installed.bundle"))
 
-        #expect(CarrierEngine.targetPath(fromCandidates: [missing, w.nonPublic]) == w.nonPublic)
-        #expect(CarrierEngine.targetPath(fromCandidates: [missing]) == nil)
+        #expect(CarrierEngine.resolveCandidates([missing, w.nonPublic]) == .verified(w.nonPublic))
+        #expect(CarrierEngine.resolveCandidates([missing]) == .missing)
 
-        let res = CarrierEngine.switchLink(
-            directoryPath: w.links, linkName: CarrierPaths.carrier1, targets: [missing, w.nonPublic],
-            backupName: "Carrier1Bundle.bundle.carrierswitch-20261219-100000-111111.bak", lockDirectory: false
+        let res = w.engine.switchLink(
+            slot: .one,
+            targets: [missing, w.nonPublic],
+            backupName: "Carrier1Bundle.bundle.carrierswitch-20261219-100000-111111.bak",
+            lockDirectory: false
         )
-        #expect(res.ok && res.resultingTarget == w.nonPublic && w.readSymlink(CarrierPaths.carrier1) == w.nonPublic)
+        #expect(res.ok)
+        #expect(res.swap?.resultingTarget == w.nonPublic.rawValue)
+        #expect(w.readSymlink(.one) == w.nonPublic.rawValue)
 
-        let protectedDir = (w.root as NSString).appendingPathComponent("protected")
-        let hiddenTarget = (protectedDir as NSString).appendingPathComponent("46000")
-        try FileManager.default.createDirectory(atPath: hiddenTarget, withIntermediateDirectories: true)
-        chmod(protectedDir, 0)
-        defer { chmod(protectedDir, mode_t(DirectoryMode.writable)) }
+        let protectedDir = try #require(w.root.appending("protected"))
+        let hiddenTarget = try #require(protectedDir.appending("46000"))
+        try FileManager.default.createDirectory(atPath: hiddenTarget.rawValue, withIntermediateDirectories: true)
+        chmod(protectedDir.rawValue, 0)
+        defer { chmod(protectedDir.rawValue, mode_t(DirectoryMode.writable.rawValue)) }
 
-        let unverified = w.switchLink(to: hiddenTarget, backup: "Carrier1Bundle.bundle.carrierswitch-20261219-100002-333333.bak")
-        #expect(unverified.ok && w.readSymlink(CarrierPaths.carrier1) == hiddenTarget)
-        #expect(unverified.warnings.contains { if case .unverifiedTarget = $0 { return true }; return false })
+        let unverified = w.switchLink(
+            to: hiddenTarget,
+            backup: "Carrier1Bundle.bundle.carrierswitch-20261219-100002-333333.bak"
+        )
+        #expect(unverified.ok)
+        #expect(w.readSymlink(.one) == hiddenTarget.rawValue)
+        #expect(
+            unverified.warnings.contains { warning in
+                if case .unverifiedTarget = warning {
+                    return true
+                }
+                return false
+            }
+        )
     }
 
     @Test("Automatic pruning keeps only latest automatic backup per slot and preserves manual backups")
     func automaticPruningPreservesManualAndOtherSlot() throws {
         let w = try TestWorkspace("prune")
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
-        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier2)
+        try w.createSymlink(target: w.cmhk, slot: .one)
+        try w.createSymlink(target: w.cmhk, slot: .two)
 
         let first = "Carrier1Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak"
         let second = "Carrier1Bundle.bundle.carrierswitch-20261219-110000-BBBBBB.bak"
@@ -133,22 +263,32 @@ struct CarrierEngineTests {
         let oldReplaced = "Carrier1Bundle.bundle.carrierswitch.replaced-1700000000"
         let regular = "Carrier1Bundle.bundle.carrierswitch-notalink.bak"
 
-        w.createSymlink(target: w.nonPublic, linkName: manual)
-        w.createSymlink(target: w.nonPublic, linkName: oldReplaced)
-        try "keep".write(toFile: w.linkPath(regular), atomically: false, encoding: .utf8)
+        try w.createSymlink(target: w.nonPublic, linkName: manual)
+        try w.createSymlink(target: w.nonPublic, linkName: oldReplaced)
+        try "keep".write(toFile: try w.linkPath(regular).rawValue, atomically: false, encoding: .utf8)
 
-        #expect(w.switchLink(to: w.cmcc, backup: slot2, link: CarrierPaths.carrier2).ok)
+        #expect(w.switchLink(to: w.cmcc, backup: slot2, slot: .two).ok)
         #expect(w.backupNames().contains(oldReplaced))
-        #expect(w.switchLink(to: w.cmcc, backup: first, lock: true).ok && Set(w.backupNames()) == [first, manual])
-        #expect(w.switchLink(to: w.nonPublic, backup: second, lock: true).ok && Set(w.backupNames()) == [second, manual])
+
+        let firstSwitch = w.switchLink(to: w.cmcc, backup: first, lock: true)
+        #expect(firstSwitch.ok)
+        #expect(Set(w.backupNames()) == [first, manual])
+
+        let secondSwitch = w.switchLink(to: w.nonPublic, backup: second, lock: true)
+        #expect(secondSwitch.ok)
+        #expect(Set(w.backupNames()) == [second, manual])
 
         let fromAuto = w.restore(second)
-        let savedAuto = try #require(fromAuto.savedCurrentAs)
-        #expect(fromAuto.ok && Set(w.backupNames()) == [savedAuto, manual])
+        let savedAuto = try #require(fromAuto.swap?.savedCurrentAs)
+        #expect(fromAuto.ok)
+        #expect(Set(w.backupNames()) == [savedAuto, manual])
+
         let fromManual = w.restore(manual)
-        let savedManual = try #require(fromManual.savedCurrentAs)
-        #expect(fromManual.ok && w.backupNames() == [savedManual])
-        #expect(FileManager.default.fileExists(atPath: w.linkPath(regular)) && w.backupNames(for: CarrierPaths.carrier2) == [slot2])
+        let savedManual = try #require(fromManual.swap?.savedCurrentAs)
+        #expect(fromManual.ok)
+        #expect(w.backupNames() == [savedManual])
+        #expect(FileManager.default.fileExists(atPath: try w.linkPath(regular).rawValue))
+        #expect(w.backupNames(for: .two) == [slot2])
     }
 
     @Test("Delete backups removes requested symlinks, preserves lock, and refuses missing active link")
@@ -160,30 +300,37 @@ struct CarrierEngineTests {
         let newest = "Carrier1Bundle.bundle.carrierswitch-20261219-120000-EEEEEE.bak"
         let slot2Bak = "Carrier2Bundle.bundle.carrierswitch-20261219-120000-FFFFFF.bak"
 
-        w.createSymlink(target: w.cmcc, linkName: CarrierPaths.carrier1)
-        w.createSymlink(target: w.cmhk, linkName: oldSwitch)
-        w.createSymlink(target: w.nonPublic, linkName: oldRestore)
-        w.createSymlink(target: w.cmhk, linkName: manual)
-        w.createSymlink(target: w.nonPublic, linkName: newest)
-        w.createSymlink(target: w.nonPublic, linkName: slot2Bak)
+        try w.createSymlink(target: w.cmcc, slot: .one)
+        try w.createSymlink(target: w.cmhk, linkName: oldSwitch)
+        try w.createSymlink(target: w.nonPublic, linkName: oldRestore)
+        try w.createSymlink(target: w.cmhk, linkName: manual)
+        try w.createSymlink(target: w.nonPublic, linkName: newest)
+        try w.createSymlink(target: w.nonPublic, linkName: slot2Bak)
 
         let deletedMany = w.deleteBackups([oldSwitch, oldRestore, oldSwitch])
-        #expect(deletedMany.ok && deletedMany.warnings.isEmpty && Set(w.backupNames()) == [newest, manual])
+        #expect(deletedMany.ok)
+        #expect(deletedMany.warnings.isEmpty)
+        #expect(Set(w.backupNames()) == [newest, manual])
 
-        chmod(w.links, mode_t(DirectoryMode.locked))
+        chmod(w.links.rawValue, mode_t(DirectoryMode.locked.rawValue))
         let deletedLocked = w.deleteBackups([manual])
-        #expect(deletedLocked.ok && deletedLocked.lockedAfter && deletedLocked.directoryModeAfter == DirectoryMode.locked)
+        #expect(deletedLocked.ok)
+        #expect(deletedLocked.lockedAfter)
+        #expect(deletedLocked.directoryModeAfter == .locked)
         #expect(w.backupNames() == [newest])
 
         // Active link missing for slot 2 refuses deletion.
-        #expect(w.deleteBackups([slot2Bak], link: CarrierPaths.carrier2).error == .linkNotSymlink(CarrierPaths.carrier2))
+        #expect(w.deleteBackups([slot2Bak], slot: .two).error == .linkNotSymlink(.two))
     }
 
     @Test(
         "Delete backups rejects out-of-scope or non-symlink targets",
         arguments: [
             [],
-            ["Carrier1Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak", "Carrier2Bundle.bundle.carrierswitch-20261219-100000-DDDDDD.bak"],
+            [
+                "Carrier1Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak",
+                "Carrier2Bundle.bundle.carrierswitch-20261219-100000-DDDDDD.bak",
+            ],
             ["Carrier1Bundle.bundle.carrierswitch-notalink.bak"],
             [CarrierPaths.carrier1],
             ["../CMCC_cn.bundle"],
@@ -192,36 +339,68 @@ struct CarrierEngineTests {
     func deleteBackupsRejectsInvalidNames(badNames: [String]) throws {
         let w = try TestWorkspace("delete-invalid")
         let validBackup = "Carrier1Bundle.bundle.carrierswitch-20261219-100000-AAAAAA.bak"
-        w.createSymlink(target: w.cmcc, linkName: CarrierPaths.carrier1)
-        w.createSymlink(target: w.cmcc, linkName: CarrierPaths.carrier2)
-        w.createSymlink(target: w.cmhk, linkName: validBackup)
-        w.createSymlink(target: w.cmhk, linkName: "Carrier2Bundle.bundle.carrierswitch-20261219-100000-DDDDDD.bak")
-        try "keep".write(toFile: w.linkPath("Carrier1Bundle.bundle.carrierswitch-notalink.bak"), atomically: false, encoding: .utf8)
+        try w.createSymlink(target: w.cmcc, slot: .one)
+        try w.createSymlink(target: w.cmcc, slot: .two)
+        try w.createSymlink(target: w.cmhk, linkName: validBackup)
+        try w.createSymlink(target: w.cmhk, linkName: "Carrier2Bundle.bundle.carrierswitch-20261219-100000-DDDDDD.bak")
+        try "keep".write(
+            toFile: try w.linkPath("Carrier1Bundle.bundle.carrierswitch-notalink.bak").rawValue,
+            atomically: false,
+            encoding: .utf8
+        )
 
-        #expect(!w.deleteBackups(badNames).ok && w.backupNames() == [validBackup])
+        #expect(!w.deleteBackups(badNames).ok)
+        #expect(w.backupNames() == [validBackup])
     }
 
-    @Test("Inspect follows chained symlink target to detect underlying bundle directory")
+    @Test("Inspect follows chained symlink target and reports lstat diagnostics")
     func inspectFollowsChainedSymlinkToDirectory() throws {
         let w = try TestWorkspace("chained-symlink")
-        let numericAlias = (w.root as NSString).appendingPathComponent("46000")
-        #expect(symlink(w.cmcc, numericAlias) == 0)
-        w.createSymlink(target: numericAlias, linkName: CarrierPaths.carrier1)
+        let numericAlias = try #require(w.root.appending("46000"))
+        #expect(symlink(w.cmcc.rawValue, numericAlias.rawValue) == 0)
+        try w.createSymlink(target: numericAlias, slot: .one)
 
-        let status = CarrierEngine.inspect(directoryPath: w.links, linkName: CarrierPaths.carrier1)
-        #expect(status.accessReady && !status.directoryLocked && status.directoryMode == DirectoryMode.writable)
-        #expect(status.linkKind == .symbolicLink && status.linkTarget == numericAlias && status.linkTargetExists && status.linkTargetIsDirectory)
+        let status = w.engine.inspect(slot: .one)
+        #expect(status.accessReady)
+        #expect(!status.directoryLocked)
+        #expect(status.directoryMode == .writable)
+        #expect(status.linkState == .symbolicLink(target: numericAlias.rawValue, resolution: .directory))
+        #expect(status.linkTarget == numericAlias.rawValue)
+        #expect(status.linkState.targetExists)
+        #expect(status.linkState.targetIsDirectory)
+
+        let diagLines = w.engine.diagnosticStatLines(slot: .one)
+        #expect(diagLines.contains { $0.hasPrefix("directoryOwner: uid=") })
+        #expect(diagLines.contains { $0.hasPrefix("directoryFlags: ") })
+        #expect(diagLines.contains { $0.hasPrefix("linkOwner: uid=") })
+    }
+
+    @Test("BackupNaming generates and recognizes automatic switch and replaced names")
+    func backupNamingRoundTrip() {
+        let switchName = BackupNaming.makeSwitchBackupName(for: .one)
+        let replacedName = BackupNaming.makeReplacedBackupName(for: .two)
+
+        #expect(BackupNaming.kind(of: switchName, for: .one) == .automatic)
+        #expect(BackupNaming.kind(of: switchName, for: .two) == .manual)
+        #expect(BackupNaming.kind(of: replacedName, for: .two) == .automatic)
+        #expect(BackupNaming.isAutomatic("Carrier1Bundle.bundle.carrierswitch.replaced-1700000000", for: .one))
+        #expect(BackupNaming.kind(of: "Carrier1Bundle.bundle.bak", for: .one) == .manual)
     }
 
     @Test(
-        "CSSlotFromServiceID parses 16-hex service IDs for slot 1 and slot 2",
+        "DataSlotDetection parses 16-hex service IDs for slot 1 and slot 2",
         arguments: [
-            ("0000000100000001", 1), ("0000000100000002", 2), ("abcdef0000000001", 1),
-            ("0000000100000003", 0), ("0000000100000000", 0), ("short", 0), ("000000010000000G", 0),
+            ("0000000100000001", CarrierSlot.one),
+            ("0000000100000002", CarrierSlot.two),
+            ("abcdef0000000001", CarrierSlot.one),
+            ("0000000100000003", nil),
+            ("0000000100000000", nil),
+            ("short", nil),
+            ("000000010000000G", nil),
         ]
     )
-    func slotFromServiceIDParsing(serviceID: String, expectedSlot: Int) {
-        #expect(CSSlotFromServiceID(serviceID) == expectedSlot)
+    func slotFromServiceIDParsing(serviceID: String, expectedSlot: CarrierSlot?) {
+        #expect(DataSlotDetection.slot(fromServiceID: serviceID) == expectedSlot)
     }
 
     @Test("CSFindDescriptorSlot traverses nested descriptor graphs and enforces depth bounds")
@@ -230,10 +409,14 @@ struct CarrierEngineTests {
             @objc let identifier: String
             @objc let instance: NSNumber
             @objc let descriptors: [Any]
+
             init(identifier: String, instance: Int, descriptors: [Any] = []) {
-                self.identifier = identifier; self.instance = NSNumber(value: instance); self.descriptors = descriptors
+                self.identifier = identifier
+                self.instance = NSNumber(value: instance)
+                self.descriptors = descriptors
             }
         }
+
         let target = FakeDescriptor(identifier: "0000000100000002", instance: 2)
         let root = FakeDescriptor(identifier: "root", instance: 0, descriptors: [["nested": [target]]])
         #expect(CSFindDescriptorSlot(root, "0000000100000002", 0) == 2)
