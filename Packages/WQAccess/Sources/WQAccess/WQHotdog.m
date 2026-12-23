@@ -1401,9 +1401,6 @@ static BOOL wq_hd_resolve_bookmark(NSData *bm, NSString **outPath, NSData **outS
         gHDConnected = NO;
         gHDLastConnectFailure = CFAbsoluteTimeGetCurrent();
         gHDLastConnectDetail = [@"connection lost: " stringByAppendingString:reason];
-        // 4097: the connection was cut off, i.e. the service isn't running.
-        // A timeout alone doesn't say that; the next connection test decides.
-        if ([connectionError.domain isEqualToString:NSCocoaErrorDomain] && connectionError.code == 4097)
         [lock unlock];
         [connection invalidate];
         wq_hd_set_status([@"connection lost: " stringByAppendingString:reason]);

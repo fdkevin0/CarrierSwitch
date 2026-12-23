@@ -33,7 +33,6 @@
     }
 
 WQ_DEFINE_LOCK(wq_group_roots_lock)
-WQ_DEFINE_LOCK(wq_recovery_log_lock)
 
 #pragma mark - Log
 
@@ -53,7 +52,7 @@ void wq_log(NSString *format, ...)
     va_start(args, format);
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
-    NSLog(@"[wqfiles] %@", line);
+    NSLog(@"[wqaccess] %@", line);
     [gLogLock lock];
     [gLog appendFormat:@"%@\n", line];
     // Bounded: a long session (or a loop of handled errors) must not grow
@@ -102,36 +101,6 @@ static NSString *wq_token_group_root(NSString *group)
     return nil;
 }
 
-// The group container's path as the container manager knows it: the one
-// worse_query's token is issued for. nil when it can't be asked.
-static NSString *wq_cm_group_path(NSString *group)
-{
-    void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
-    if (!mgr) return nil;
-    void *(*create)(void) = (void *(*)(void))dlsym(mgr, "container_query_create");
-    void (*setClass)(void *, uint64_t) = (void (*)(void *, uint64_t))dlsym(mgr, "container_query_set_class");
-    void (*setGroups)(void *, xpc_object_t) = (void (*)(void *, xpc_object_t))dlsym(mgr, "container_query_set_group_identifiers");
-    void (*iterate)(void *, bool (^)(void *)) = (void (*)(void *, bool (^)(void *)))dlsym(mgr, "container_query_iterate_results_sync");
-    void (*freeQuery)(void *) = (void (*)(void *))dlsym(mgr, "container_query_free");
-    const char *(*getPath)(void *) = (const char *(*)(void *))dlsym(mgr, "container_object_get_path");
-    __block NSString *found = nil;
-    if (create && setClass && setGroups && iterate && freeQuery && getPath) {
-        void *query = create();
-        if (query) {
-            setClass(query, 7);   // app group container
-            setGroups(query, xpc_string_create(group.UTF8String));
-            iterate(query, ^bool(void *object) {
-                const char *path = object ? getPath(object) : NULL;
-                if (path && path[0]) { found = @(path); return false; }
-                return true;
-            });
-            freeQuery(query);
-        }
-    }
-    dlclose(mgr);
-    return found.length ? found : nil;
-}
-
 static BOOL wq_is_dir(NSString *path)
 {
     struct stat st;
@@ -147,41 +116,13 @@ static NSString *wq_group_root(NSString *group)
     }
     NSString *path = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group].path;
     NSString *root = nil;
-    // worse_query does not exist before iOS 26: asking costs queries and logs
-    // a scary "token didn't say which folder" line for a route that cannot
-    // work. Go straight to the container manager / NSFileManager answer.
     BOOL canAskTokens = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
-    // 1. The folder access tokens are really issued for decides (#65).
-    //    Under LiveContainer, NSFileManager's answer is a stand-in for every
-    //    group except the one LiveContainer itself uses.
     NSString *tokenRoot = canAskTokens ? wq_token_group_root(group) : nil;
     if (tokenRoot && wq_is_dir(tokenRoot)) {
         root = tokenRoot;
-        if (!path.length) wq_log(@"App group %@: NSFileManager gives no folder; access tokens are issued for %@", group, tokenRoot);
-        else if (![tokenRoot isEqualToString:WQCanonicalVarPath(path)])
-            wq_log(@"App group %@: access tokens are issued for %@; using it instead of %@", group, tokenRoot, path);
-        else wq_log(@"App group %@: access tokens are issued for its folder", group);
-    } else if (tokenRoot) {
-        wq_log(@"App group %@: tokens are issued for %@, but it can't be reached (%@)", group, tokenRoot, wq_errno(errno));
-    } else if (canAskTokens) {
-        wq_log(@"App group %@: an access token didn't say which folder it is for", group);
-    }
-    // 2. Without a usable token answer: the container manager's path.
-    if (!root) {
-        NSString *managed = WQCanonicalVarPath(wq_cm_group_path(group) ?: @"");
-        if (wq_is_dir(managed)) {
-            root = managed;
-            wq_log(@"App group %@: using the container manager's folder %@", group, managed);
-        }
-    }
-    // 3. Last resort: NSFileManager's answer, mapped out of a LiveContainer
-    //    stand-in when it has that shape.
-    if (!root) {
+    } else {
         root = WQGroupRootForPath(path);
-        if (root && ![root isEqualToString:path]) {
-            if (wq_is_dir(root)) wq_log(@"App group %@: LiveContainer stand-in %@; using the group folder %@", group, path, root);
-            else root = path;
-        }
+        if (root && ![root isEqualToString:path] && !wq_is_dir(root)) root = path;
     }
     if (!root) return nil;
     @synchronized (wq_group_roots_lock()) {
@@ -329,112 +270,35 @@ static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt,
 }
 
 static BOOL wq_worse_query_supported_os(void);
-static BOOL wq_system_areas_reachable(void)
-{
-    // worse_query reaches System Data, the system groups and the App Groups
-    // parent only on iOS 27; on iOS 26 it reaches the individual app,
-    // extension, daemon and app group containers. hotd0g never reaches
-    // /private/var/containers (its roots are all under /private/var/mobile),
-    // so where worse_query doesn't exist (iOS 16-18, patched 27.3 beta 2+)
-    // these areas must not be offered either. OS check only: the UI asks on
-    // the main thread, before the App Group has been resolved.
-    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 && wq_worse_query_supported_os();
-}
-
-// What Library looks like when the Caches swap can't be undone, for the Log:
-// the swap marker, the preserved folder and what Caches is now.
-static NSString *wq_cache_state(int library)
-{
-    struct stat st;
-    NSString *marker = fstatat(library, WQCacheMarker, &st, AT_SYMLINK_NOFOLLOW) == 0 ? @"present" : @"none";
-    NSString *saved = fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) == 0
-        ? (S_ISDIR(st.st_mode) ? @"folder" : @"not a folder") : @"none";
-    NSString *caches;
-    if (fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0) {
-        caches = errno == ENOENT ? @"missing" : wq_errno(errno);
-    } else if (S_ISLNK(st.st_mode)) {
-        char link[1024];
-        ssize_t n = readlinkat(library, "Caches", link, sizeof(link) - 1);
-        link[n > 0 ? n : 0] = 0;
-        caches = [@"link to " stringByAppendingString:@(link) ?: @"?"];
-    } else {
-        caches = S_ISDIR(st.st_mode) ? @"folder" : @"not a folder";
-    }
-    return [NSString stringWithFormat:@"swap marker %@, preserved Caches %@, Caches %@", marker, saved, caches];
-}
-
-// Logged in full the first time and whenever the reason or state changes;
-// repeats (every token request fails the same way) are only counted.
-static void wq_log_recovery_failure(NSString *libraryPath, int error, NSString *state)
-{
-    static NSString *last;
-    static NSUInteger repeats;
-    NSString *line = [NSString stringWithFormat:@"%@ (%@; %@)", libraryPath, wq_errno(error), state];
-    @synchronized (wq_recovery_log_lock()) {
-        if (last && [line isEqualToString:last]) {
-            repeats++;
-            if (repeats % 25 == 0) wq_log(@"token cache recovery still failing (%lu more times)", (unsigned long)repeats);
-            return;
-        }
-        last = line;
-        repeats = 0;
-    }
-    wq_log(@"token cache recovery failed: %@; preserved contents retained. Every folder outside CarrierSwitch is refused until repaired via Diagnostics → Reset Access Cache.", line);
-}
 
 static int64_t wq_query(NSString *target, BOOL altFlags)
 {
-    // worse_query does not exist before iOS 26. Never touch its App Group
-    // cache swap there: on iOS 17/18 hotd0g is the only route.
     if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) return -1;
     NSString *group = wq_app_group();
-    if (!group) return -1;
-    NSFileManager *files = NSFileManager.defaultManager;
     NSString *root = wq_group_root(group);
     if (!root) return -1;
     NSString *libraryPath = [root stringByAppendingPathComponent:@"Library"];
-    if (![files createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return -4;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return -4;
     int library = WQOpenDirectoryNoLinks(libraryPath);
     if (library < 0) return -4;
-    int lock = WQOpenRegularAt(library, ".wq-caches-lock", O_RDWR | O_CREAT, 0600);
+    int lock = WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        // A lock that isn't a regular file (a link or folder another app left)
-        // never opens: report it like a blocked cache so wq_grant's automatic
-        // repair moves it aside (review DR-08). A busy lock is just busy.
         BOOL malformed = lock < 0 && (errno == EINVAL || errno == ELOOP || errno == EISDIR);
-        if (malformed) wq_log(@"grant: the access cache lock in the App Group isn't a regular file (%@)", wq_errno(errno));
         if (lock >= 0) close(lock);
         close(library);
         return malformed ? -5 : -4;
     }
     int64_t handle = -4;
     @try {
-        // Keep the exact Caches swap point required by worse_query, but preserve
-        // its original inode and nested contents. Next acquisition recovers an
-        // interrupted swap from the durable marker, before doing another query.
         if (WQCacheSwapBegin(library, target)) handle = wq_query_token(group, altFlags);
-        else {
-            // Library/Caches isn't in a state a query can start from, e.g. a
-            // link another worse_query app sharing the App Group left behind
-            // (LiveContainer, issue #65). wq_grant repairs it and asks again.
-            handle = -5;
-            static NSString *lastState;
-            NSString *state = [NSString stringWithFormat:@"%@ (%@)", wq_cache_state(library), wq_errno(errno)];
-            if (![state isEqualToString:lastState]) {
-                lastState = state;
-                wq_log(@"grant: the access cache in the App Group can't start a query: %@", state);
-            }
-        }
+        else { handle = -5; wq_log(@"grant: access cache blocked (%@)", wq_errno(errno)); }
     } @catch (NSException *exception) {
         wq_log(@"token query exception: %@", exception.reason);
         handle = -9;
     } @finally {
         if (!WQCacheSwapRecover(library)) {
-            int error = errno;
-            wq_log_recovery_failure(libraryPath, error, wq_cache_state(library));
+            wq_log(@"token cache recovery failed in %@ (%@)", libraryPath, wq_errno(errno));
             if (handle >= 0) wq_release_handle(handle);
-            // -5 stays: the cache couldn't even start a query, and that is
-            // the state wq_grant repairs. -8 would hide it from the repair.
             if (handle != -5) handle = -8;
         }
         close(lock);
@@ -474,13 +338,8 @@ BOOL wq_reset_access_cache(NSString *_Nullable *_Nullable errorText)
     return ok;
 }
 
-static NSMutableDictionary<NSString *, NSNumber *> *gGrants;
-static NSMutableArray<NSString *> *gGrantOrder;   // oldest first
-// The kernel limits how many sandbox extensions a process may hold. Keep a
-// bounded working set and release the oldest; released paths are simply
-// granted again when they are next used.
-static const NSUInteger kMaxGrants = 192;
-
+static NSMutableSet<NSString *> *gGrantedPaths;
+static NSRecursiveLock *gGrantLock;
 
 static void wq_release_handle(int64_t handle)
 {
@@ -489,25 +348,11 @@ static void wq_release_handle(int64_t handle)
     if (!release) release = (ext_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
     if (release && handle >= 0) release(handle);
 }
-// Two locks (review Dec 19). gGrantLock guards only the cache (gGrants,
-// gGrantOrder, gGrantGeneration) and is held for a lookup or a store, never
-// while access is requested: a cached folder, or a route change, no longer
-// waits behind a hotd0g request with 3 or 8 s XPC waits. gGrantAcquireLock
-// keeps requests one at a time, as before: worse_query swaps the App Group's
-// Caches folder under a non-blocking flock (a second query at the same time
-// would fail as "busy"), and the remembered query flags and the cache repair
-// rely on it. Order: gGrantAcquireLock, then gGrantLock; never the reverse.
-static NSRecursiveLock *gGrantLock;
-static NSRecursiveLock *gGrantAcquireLock;
+
 static void wq_grants_init(void)
 {
     static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        gGrants = [NSMutableDictionary new];
-        gGrantOrder = [NSMutableArray new];
-        gGrantLock = [NSRecursiveLock new];
-        gGrantAcquireLock = [NSRecursiveLock new];
-    });
+    dispatch_once(&once, ^{ gGrantedPaths = [NSMutableSet new]; gGrantLock = [NSRecursiveLock new]; });
 }
 
 static NSString *wq_norm(NSString *path)
@@ -583,161 +428,62 @@ BOOL wq_grant(NSString *path)
     return granted;
 }
 
-// Called with gGrantLock held, right before a new grant is stored.
-static void wq_grants_make_room(void)
-{
-    while (gGrantOrder.count >= kMaxGrants) {
-        NSString *oldest = gGrantOrder.firstObject;
-        wq_release_handle(gGrants[oldest].longLongValue);
-        [gGrants removeObjectForKey:oldest];
-        [gGrantOrder removeObjectAtIndex:0];
-    }
-}
-
-// Whether `key` is granted; a hit becomes the most recently used. Also
-// reports the generation, for a request about to start.
-static BOOL wq_grant_cached(NSString *key)
-{
-    [gGrantLock lock];
-    BOOL known = gGrants[key] != nil;
-    if (known) {
-        [gGrantOrder removeObject:key];   // most recently used goes last
-        [gGrantOrder addObject:key];
-    }
-    [gGrantLock unlock];
-    return known;
-}
-
-// Stores a new grant, unless the route changed since its request began
-// (then it is released and NO returned). Room is made only now that there
-// is a grant (see wq_grants_make_room).
-static BOOL wq_grant_store(NSString *key, int64_t handle)
-{
-    [gGrantLock lock];
-    BOOL duplicate = gGrants[key] != nil;
-    if (!duplicate) {
-        wq_grants_make_room();
-        gGrants[key] = @(handle);
-        [gGrantOrder addObject:key];
-    }
-    [gGrantLock unlock];
-    if (duplicate) wq_release_handle(handle);
-    return YES;
-}
-
-// Requests access to `key`: a handle, or a negative code. Called with
-// gGrantAcquireLock held, never gGrantLock.
 static int64_t wq_grant_acquire(NSString *key)
 {
     struct stat st;
     BOOL worsened = wq_worse_query_available();
-    // On iOS 17/18 worse_query is unavailable, so the "worse_query only"
-    // preference cannot be honored; hotd0g is the only way to open anything.
-    // (Same rule as wq_direct_container_children: the preference only counts
-    // where worse_query can work.)
     BOOL hotdog = wq_hotdog_supports(key);
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
-        int statError = errno;
-        int64_t handle = -1;
-        // worse_query needs an existing, statable target. hotd0g does not:
-        // LocalStorage can walk from a reachable ancestor by inode, and the
-        // Photos provider only needs the requested path. Do not let the early
-        // lstat gate prevent exactly the denied paths hotd0g is meant to reach.
-        if ((statError == EPERM || statError == EACCES) && hotdog)
-            handle = wq_hotdog_grant_handle(key);
-        return handle;
+        return ((errno == EPERM || errno == EACCES) && hotdog) ? wq_hotdog_grant_handle(key) : -1;
     }
     int64_t handle = -1;
     BOOL triedHotdog = NO;
-    // On iOS 18/17 (and anywhere worse_query is patched away) hotd0g is the
-    // only working route, so try it first and don't spend a query on
-    // worse_query. Prefer hotd0g always tries it first.
     if (hotdog && !worsened) {
         handle = wq_hotdog_grant_handle(key);
         triedHotdog = YES;
     }
-    // iOS 26 needs the alternative query flags; try the likely ones first so
-    // a grant costs one query, and the other set only when that fails. A
-    // token can also be issued and consumed yet not open the target (seen on
-    // 27.0.1 with an AltStore app group): check, and then try the other flags.
-    // The set that works is remembered for the rest of the run.
     if (handle < 0 && worsened) {
         static int preferAlt = -1;
-        BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !wq_system_areas_reachable();
-        BOOL ranWorseQuery = NO;
+        BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27);
         handle = wq_query(key, altFirst);
-        ranWorseQuery = YES;
-        // A broken access cache refuses every folder until it is repaired: do
-        // what Settings → Reset Access Cache does (nothing is deleted; anything
-        // in the way is renamed aside), at most once a minute, and ask again.
         if (handle == -5) {
             static CFAbsoluteTime lastRepair;
             if (CFAbsoluteTimeGetCurrent() - lastRepair > 60) {
                 lastRepair = CFAbsoluteTimeGetCurrent();
-                NSString *error = nil;
-                BOOL repaired = wq_reset_access_cache(&error);
-                wq_log(@"grant: access cache repaired automatically%@", repaired ? @"" : [@" — FAILED: " stringByAppendingString:error ?: @"?"]);
-                if (repaired) handle = wq_query(key, altFirst);
+                if (wq_reset_access_cache(NULL)) handle = wq_query(key, altFirst);
             }
         }
         BOOL usedAlt = altFirst;
-        if (handle >= 0 && !wq_grant_opens(key)) {
-            static BOOL logged;
-            if (!logged) {
-                logged = YES;
-                wq_log(@"grant: the token for %@ doesn't open it (%@ query flags); trying the other flags", key,
-                       altFirst ? @"alternative" : @"standard");
-            }
-            wq_release_handle(handle);
-            handle = -8;
-        }
+        if (handle >= 0 && !wq_grant_opens(key)) { wq_release_handle(handle); handle = -8; }
         if (handle < 0 && handle != -1 && handle != -2) {
             int64_t alt = wq_query(key, !altFirst);
-            if (alt >= 0 && !wq_grant_opens(key)) {
-                wq_release_handle(alt);
-                alt = -8;
-            }
-            if (alt >= 0) {
-                handle = alt;
-                usedAlt = !altFirst;
-            }
+            if (alt >= 0 && !wq_grant_opens(key)) { wq_release_handle(alt); alt = -8; }
+            if (alt >= 0) { handle = alt; usedAlt = !altFirst; }
         }
-        // Decided once, by the first grant that works: some targets refuse to
-        // open for their own reasons, and a per-target fallback already covers
-        // the rest, so flipping the preference back and forth only costs queries.
-        if (ranWorseQuery && handle >= 0 && preferAlt < 0) {
-            preferAlt = usedAlt;
-            if (usedAlt != !wq_system_areas_reachable())
-                wq_log(@"grant: the %@ query flags work on this device", usedAlt ? @"alternative" : @"standard");
-        }
+        if (handle >= 0 && preferAlt < 0) preferAlt = usedAlt;
     }
-    // Second route when worse_query can't reach a path it should: hotd0g.
-    // Only in Automatic (Prefer hotd0g already tried it first; worse_query
-    // only disables it), for existing targets (lstat above already returned
-    // for missing ones) under the roots it covers, and only after worse_query
-    // failed, so the success path and its timing are unchanged. This is what
-    // keeps WQ Files working on iOS 27.3, where worse_query is patched.
-    if (handle < 0 && hotdog && !triedHotdog) {
-        static dispatch_once_t announced;
-        dispatch_once(&announced, ^{ wq_log(@"grant: worse_query refused a reachable path; trying hotd0g"); });
-        handle = wq_hotdog_grant_handle(key);
-    }
+    if (handle < 0 && hotdog && !triedHotdog) handle = wq_hotdog_grant_handle(key);
     return handle;
+}
+
+void wq_clear_grants(void)
+{
+    wq_grants_init();
+    [gGrantLock lock];
+    [gGrantedPaths removeAllObjects];
+    [gGrantLock unlock];
 }
 
 static BOOL wq_grant_unchecked(NSString *path)
 {
     wq_grants_init();
     NSString *key = wq_norm(path);
-    if (wq_grant_cached(key)) return YES;
-    [gGrantAcquireLock lock];
-    if (wq_grant_cached(key)) {
-        [gGrantAcquireLock unlock];
-        return YES;
-    }
+    [gGrantLock lock];
+    if ([gGrantedPaths containsObject:key]) { [gGrantLock unlock]; return YES; }
     int64_t handle = wq_grant_acquire(key);
-    BOOL stored = handle >= 0 && wq_grant_store(key, handle);
-    [gGrantAcquireLock unlock];
-    return stored;
+    BOOL ok = handle >= 0;
+    if (ok) [gGrantedPaths addObject:key];
+    [gGrantLock unlock];
+    return ok;
 }
 

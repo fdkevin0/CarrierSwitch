@@ -23,6 +23,7 @@ struct WQAccessTests {
 
     @Test("wq_reset_access_cache reports missing App Group cleanly on host")
     func resetAccessCacheWithoutAppGroup() {
+        wq_clear_grants()
         var errorText: NSString?
         #expect(!wq_reset_access_cache(&errorText))
         #expect(errorText != nil)

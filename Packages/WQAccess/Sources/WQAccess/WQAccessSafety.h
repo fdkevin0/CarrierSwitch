@@ -10,314 +10,122 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static inline BOOL WQSameObject(const struct stat *a, const struct stat *b)
-{
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+static const char *const WQCacheMarker = ".wq-caches-swap.plist";
+static const char *const WQCacheSaved = ".wq-caches-preserved";
+static const char *const WQCacheLock = ".wq-caches-lock";
+
+static inline NSString *WQCanonicalVarPath(NSString *path) {
+    return ([path isEqualToString:@"/var"] || [path hasPrefix:@"/var/"])
+        ? [@"/private" stringByAppendingString:path] : path;
 }
 
-// Only Apple's documented /var alias is allowed. Do not standardize away '..'
-// before walking: every actual ancestor must be opened without following links.
-static inline NSString *WQCanonicalVarPath(NSString *path)
-{
-    if ([path isEqualToString:@"/var"] || [path hasPrefix:@"/var/"])
-        return [@"/private" stringByAppendingString:path];
-    return path;
-}
-
-static inline BOOL WQWalkRefused(int err)
-{
-    // EINVAL: a kernel that rejects O_SEARCH outright.
-    return err == EPERM || err == EACCES || err == EINVAL;
-}
-
-// Opens a directory in one call and proves afterwards that no link was
-// followed: the opened directory's own path (F_GETPATH) must be exactly the
-// requested one. A symlink anywhere along the way gives a different path.
-// For kernels where the component walk below is refused: iOS 15 has no
-// O_SEARCH, so each ancestor is opened for reading, which the sandbox refuses
-// for the container parents, while a single open only needs to look them up.
-static inline int WQOpenDirectoryChecked(NSString *path, int flags)
-{
+static inline int WQOpenDirectoryNoLinks(NSString *path) {
     path = WQCanonicalVarPath(path);
     if (![path hasPrefix:@"/"] || [path rangeOfString:@"\0"].location != NSNotFound) { errno = EINVAL; return -1; }
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
     for (NSString *part in [path componentsSeparatedByString:@"/"]) {
-        if (!part.length) continue;
         if ([part isEqualToString:@"."] || [part isEqualToString:@".."]) { errno = EINVAL; return -1; }
-        [parts addObject:part];
     }
-    NSString *wanted = [@"/" stringByAppendingString:[parts componentsJoinedByString:@"/"]];
-    int mode = (flags == O_SEARCH) ? O_SEARCH : flags;
-    int fd = open(wanted.fileSystemRepresentation, mode | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0 && mode == O_SEARCH && WQWalkRefused(errno))
-        fd = open(wanted.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -1;
     char real[MAXPATHLEN];
     if (fcntl(fd, F_GETPATH, real) != 0) { int err = errno; close(fd); errno = err; return -1; }
     NSString *got = [NSFileManager.defaultManager stringWithFileSystemRepresentation:real length:strlen(real)];
-    if (!got || ![got.precomposedStringWithCanonicalMapping isEqualToString:wanted.precomposedStringWithCanonicalMapping]) {
-        close(fd);
-        errno = ELOOP;
-        return -1;
+    if (!got || ![got.precomposedStringWithCanonicalMapping isEqualToString:path.precomposedStringWithCanonicalMapping]) {
+        close(fd); errno = ELOOP; return -1;
     }
     return fd;
 }
 
-// Walks every component from "/" without following links. When a step is
-// refused (see WQOpenDirectoryChecked), opens the whole path in one checked
-// call instead; the report says which way it went.
-static inline int WQOpenDirectoryNoLinks(NSString *path)
-{
-    int flags = O_RDONLY;
-    path = WQCanonicalVarPath(path);
-    if (![path hasPrefix:@"/"] || [path rangeOfString:@"\0"].location != NSNotFound) { errno = EINVAL; return -1; }
-    // Ancestors need traversal, not enumeration. A file/folder-specific sandbox
-    // extension need not grant read-directory rights on all container parents.
-    int fd = open("/", O_SEARCH | O_CLOEXEC);
-    if (fd < 0) return -1;
-    for (NSString *part in [path componentsSeparatedByString:@"/"]) {
-        if (!part.length) continue;
-        if ([part isEqualToString:@"."] || [part isEqualToString:@".."]) { close(fd); errno = EINVAL; return -1; }
-        int next = openat(fd, part.fileSystemRepresentation, O_SEARCH | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        int err = errno;
-        close(fd);
-        if (next < 0) {
-            if (!WQWalkRefused(err)) { errno = err; return -1; }
-            int single = WQOpenDirectoryChecked(path, flags);
-            if (single < 0) { errno = err; return -1; }
-            return single;
-        }
-        fd = next;
-    }
-    if (flags == O_SEARCH) return fd;
-    int result = openat(fd, ".", flags | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    int err = errno;
-    close(fd);
-    if (result < 0) errno = err;
-    return result;
-}
-
-static inline int WQOpenRegularAt(int parent, const char *name, int flags, mode_t mode)
-{
-    // Never allow truncation before the file type has been verified.
+static inline int WQOpenRegularAt(int parent, const char *name, int flags, mode_t mode) {
     if (flags & O_TRUNC) { errno = EINVAL; return -1; }
-    struct stat entry;
-    if (fstatat(parent, name, &entry, AT_SYMLINK_NOFOLLOW) == 0) {
-        if (!S_ISREG(entry.st_mode)) { errno = EINVAL; return -1; }
+    struct stat st;
+    if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (!S_ISREG(st.st_mode)) { errno = EINVAL; return -1; }
     } else if (errno != ENOENT || !(flags & O_CREAT)) return -1;
     int fd = openat(parent, name, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode);
     if (fd < 0) return -1;
-    struct stat st = {0};
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        int err = errno;
-        if (!S_ISREG(st.st_mode)) err = EINVAL;
+        int err = !S_ISREG(st.st_mode) ? EINVAL : errno;
         close(fd); errno = err; return -1;
     }
     return fd;
 }
 
-static inline BOOL WQWriteBytes(int fd, NSData *data)
-{
-    const uint8_t *bytes = data.bytes;
-    size_t done = 0;
-    while (done < data.length) {
-        ssize_t n = write(fd, bytes + done, data.length - done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { if (n == 0) errno = EIO; return NO; }
-        done += (size_t)n;
-    }
-    return fsync(fd) == 0;
-}
-
-// A durable intent file precedes the rename. The preserved directory itself is
-// never removed. Recovery accepts only our exact symlink or the original inode.
-//
-// Durability: this runs for every access grant (a Cache Cleaner scan makes
-// over a thousand), so only the marker's contents are flushed. That flush is
-// what recovery relies on: a marker that can't be read while the preserved
-// directory exists must fail closed, so its contents have to reach the disk
-// before Caches is renamed. The directory operations themselves need no flush:
-// after an app crash or kill they are already in place, and APFS commits
-// changes to one directory in order, so a power loss leaves one of the states
-// WQCacheSwapRecover handles.
-static const char *const WQCacheMarker = ".wq-caches-swap.plist";
-static const char *const WQCacheMarkerTemp = ".wq-caches-swap.plist.tmp";
-static const char *const WQCacheSaved = ".wq-caches-preserved";
-
-// An invalid marker means Begin never completed the marker write, so no swap
-// should have started. It is safe to discard only when Caches is still a real
-// directory and no preserved directory exists. Otherwise fail closed.
-static inline BOOL WQCacheInvalidMarkerCanBeDiscarded(int library)
-{
-    struct stat saved, caches;
-    if (fstatat(library, WQCacheSaved, &saved, AT_SYMLINK_NOFOLLOW) == 0) { errno = EEXIST; return NO; }
-    if (errno != ENOENT) return NO;
-    if (fstatat(library, "Caches", &caches, AT_SYMLINK_NOFOLLOW) != 0) return NO;
-    if (!S_ISDIR(caches.st_mode)) { errno = EINVAL; return NO; }
-    if (unlinkat(library, WQCacheMarker, 0) != 0) return NO;
-    return fsync(library) == 0;
-}
-
-static inline BOOL WQCacheSwapRecover(int library)
-{
-    int marker = WQOpenRegularAt(library, WQCacheMarker, O_RDONLY, 0);
-    if (marker < 0) {
-        if (errno != ENOENT) return NO;
-        struct stat saved;
-        if (fstatat(library, WQCacheSaved, &saved, AT_SYMLINK_NOFOLLOW) == 0) { errno = EEXIST; return NO; }
-        return errno == ENOENT;
-    }
-    struct stat ms;
-    if (fstat(marker, &ms) != 0 || ms.st_size <= 0 || ms.st_size > 65536) {
-        close(marker);
-        errno = EINVAL;
-        return WQCacheInvalidMarkerCanBeDiscarded(library);
-    }
-    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)ms.st_size];
-    size_t done = 0;
-    while (done < data.length) {
-        ssize_t n = read(marker, (uint8_t *)data.mutableBytes + done, data.length - done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) {
-            close(marker);
-            errno = EIO;
-            return WQCacheInvalidMarkerCanBeDiscarded(library);
-        }
-        done += (size_t)n;
-    }
-    close(marker);
-    id record = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
-    if (![record isKindOfClass:NSDictionary.class] || ![record[@"Format"] isEqual:@1] ||
-        ![record[@"Device"] isKindOfClass:NSNumber.class] || ![record[@"Inode"] isKindOfClass:NSNumber.class] ||
-        ![record[@"Target"] isKindOfClass:NSString.class]) {
-        errno = EINVAL;
-        return WQCacheInvalidMarkerCanBeDiscarded(library);
-    }
-    struct stat original = {0}, current = {0};
-    original.st_dev = [record[@"Device"] intValue];
-    original.st_ino = [record[@"Inode"] unsignedLongLongValue];
-    BOOL savedExists = fstatat(library, WQCacheSaved, &original, AT_SYMLINK_NOFOLLOW) == 0;
-    if (!savedExists && errno != ENOENT) return NO;
-    struct stat expected = {0};
-    expected.st_dev = [record[@"Device"] intValue];
-    expected.st_ino = [record[@"Inode"] unsignedLongLongValue];
-    if (savedExists && (!S_ISDIR(original.st_mode) || !WQSameObject(&original, &expected))) { errno = EINVAL; return NO; }
-    BOOL cachesExists = fstatat(library, "Caches", &current, AT_SYMLINK_NOFOLLOW) == 0;
-    if (!cachesExists && errno != ENOENT) return NO;
-    if (savedExists) {
-        if (cachesExists) {
-            char link[65536];
-            ssize_t n = S_ISLNK(current.st_mode) ? readlinkat(library, "Caches", link, sizeof(link) - 1) : -1;
-            if (n < 0) { errno = EEXIST; return NO; }
-            link[n] = 0;
-            // The link was created from the target's file-system form, which
-            // decomposes characters (é, ü, Hangul): compare in that form, or a
-            // precomposed target never matches and the swap stays stuck.
-            NSString *recorded = record[@"Target"];
-            BOOL ours = [recorded isEqualToString:[NSString stringWithUTF8String:link] ?: @""] ||
-                (recorded.length && strcmp(link, recorded.fileSystemRepresentation) == 0);
-            if (!ours) { errno = EEXIST; return NO; }
+// Restores Caches from .wq-caches-preserved when a prior swap was interrupted.
+// Never deletes a real Caches directory; only unlinks a leftover symlink.
+static inline BOOL WQCacheSwapRecover(int library) {
+    struct stat saved, current;
+    BOOL hasSaved = fstatat(library, WQCacheSaved, &saved, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!hasSaved && errno != ENOENT) return NO;
+    if (hasSaved) {
+        if (!S_ISDIR(saved.st_mode)) { errno = EINVAL; return NO; }
+        BOOL hasCaches = fstatat(library, "Caches", &current, AT_SYMLINK_NOFOLLOW) == 0;
+        if (!hasCaches && errno != ENOENT) return NO;
+        if (hasCaches) {
+            if (!S_ISLNK(current.st_mode)) { errno = EEXIST; return NO; }
             if (unlinkat(library, "Caches", 0) != 0) return NO;
         }
         if (renameatx_np(library, WQCacheSaved, library, "Caches", RENAME_EXCL) != 0) return NO;
-    } else if (!cachesExists || !S_ISDIR(current.st_mode) || !WQSameObject(&current, &expected)) {
-        errno = EINVAL; return NO;
     }
-    return unlinkat(library, WQCacheMarker, 0) == 0;
+    unlinkat(library, WQCacheMarker, 0);
+    return YES;
 }
 
-// Normal startup performs no writes. Only an existing recovery marker or saved
-// directory opens the same cross-process lock used by token issuance.
-static inline BOOL WQRecoverCacheSwapAtPath(NSString *libraryPath)
-{
+static inline BOOL WQRecoverCacheSwapAtPath(NSString *libraryPath) {
     int library = WQOpenDirectoryNoLinks(libraryPath);
     if (library < 0) return errno == ENOENT;
     struct stat st;
-    BOOL marker = fstatat(library, WQCacheMarker, &st, AT_SYMLINK_NOFOLLOW) == 0;
-    int markerError = marker ? 0 : errno;
-    BOOL saved = fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) == 0;
-    int savedError = saved ? 0 : errno;
-    if ((!marker && markerError != ENOENT) || (!saved && savedError != ENOENT)) { close(library); return NO; }
-    if (!marker && !saved) { close(library); return YES; }
-    int lock = WQOpenRegularAt(library, ".wq-caches-lock", O_RDWR | O_CREAT, 0600);
+    BOOL needsRecovery = fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) == 0 ||
+                         fstatat(library, WQCacheMarker, &st, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!needsRecovery) { close(library); return YES; }
+    int lock = WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT, 0600);
     BOOL ok = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0 && WQCacheSwapRecover(library);
-    int error = errno;
+    int err = errno;
     if (lock >= 0) close(lock);
     close(library);
-    if (!ok) errno = error;
+    if (!ok) errno = err;
     return ok;
 }
 
-// Manual repair (the startup check's Reset Access Cache): puts Library/Caches
-// back to a plain folder whatever state it is in, e.g. a symbolic link left
-// by another worse_query app sharing the App Group (issue #42). Nothing is
-// deleted: anything in the way is renamed to .wq-caches-reset-<id>. `done`
-// gets a short description of the steps, for the Log.
-static inline BOOL WQCacheSwapReset(int library, NSMutableArray<NSString *> *done)
-{
-    if (unlinkat(library, WQCacheMarkerTemp, 0) == 0) [done addObject:@"removed the temporary marker"];
-    NSString *(^aside)(void) = ^NSString *{ return [@".wq-caches-reset-" stringByAppendingString:NSUUID.UUID.UUIDString]; };
+static inline BOOL WQCacheSwapReset(int library, NSMutableArray<NSString *> *done) {
     struct stat st;
     if (fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) == 0) {
         if (S_ISLNK(st.st_mode)) {
             if (unlinkat(library, "Caches", 0) != 0) return NO;
-            [done addObject:@"removed the Caches link"];
+            [done addObject:@"removed Caches link"];
         } else if (!S_ISDIR(st.st_mode)) {
-            NSString *name = aside();
-            if (renameatx_np(library, "Caches", library, name.fileSystemRepresentation, RENAME_EXCL) != 0) return NO;
-            [done addObject:[@"moved a non-folder Caches to " stringByAppendingString:name]];
+            NSString *aside = [@".wq-caches-reset-" stringByAppendingString:NSUUID.UUID.UUIDString];
+            if (renameatx_np(library, "Caches", library, aside.fileSystemRepresentation, RENAME_EXCL) != 0) return NO;
+            [done addObject:[@"moved non-folder Caches to " stringByAppendingString:aside]];
         }
     } else if (errno != ENOENT) return NO;
     if (fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         BOOL cachesFree = fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
-        if (cachesFree) {
-            if (renameatx_np(library, WQCacheSaved, library, "Caches", RENAME_EXCL) != 0) return NO;
-            [done addObject:@"restored the preserved Caches"];
-        } else {
-            NSString *name = aside();
-            if (renameatx_np(library, WQCacheSaved, library, name.fileSystemRepresentation, RENAME_EXCL) != 0) return NO;
-            [done addObject:[@"moved the preserved Caches to " stringByAppendingString:name]];
-        }
+        NSString *dest = cachesFree ? @"Caches" : [@".wq-caches-reset-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        if (renameatx_np(library, WQCacheSaved, library, dest.fileSystemRepresentation, RENAME_EXCL) != 0) return NO;
+        [done addObject:cachesFree ? @"restored preserved Caches" : [@"moved preserved Caches to " stringByAppendingString:dest]];
     } else if (errno != ENOENT) return NO;
-    if (unlinkat(library, WQCacheMarker, 0) == 0) [done addObject:@"removed the swap marker"];
-    else if (errno != ENOENT) return NO;
+    unlinkat(library, WQCacheMarker, 0);
     if (fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno != ENOENT || mkdirat(library, "Caches", 0755) != 0) return NO;
         [done addObject:@"created Caches"];
     } else if (!S_ISDIR(st.st_mode)) { errno = EINVAL; return NO; }
-    return fsync(library) == 0;
+    return YES;
 }
 
-// Explicit repair only (Reset Access Cache). Token requests keep refusing a
-// .wq-caches-lock that is not a regular file. Repair moves such an entry (a
-// link, folder, pipe...) aside with a no-replace rename to
-// .wq-caches-lock-quarantine-<id>; its target and contents are never
-// followed, opened or removed. Then a new regular lock is created exclusively.
-// Returns the open lock descriptor, or -1 with errno set.
-static const char *const WQCacheLock = ".wq-caches-lock";
-static inline int WQCacheLockOpenForRepair(int library, NSMutableArray<NSString *> *done)
-{
+static inline int WQCacheLockOpenForRepair(int library, NSMutableArray<NSString *> *done) {
     int lock = WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT, 0600);
     if (lock >= 0) return lock;
     struct stat st;
     if (fstatat(library, WQCacheLock, &st, AT_SYMLINK_NOFOLLOW) != 0) return -1;
-    if (S_ISREG(st.st_mode)) { errno = EBUSY; return -1; }   // a regular lock that still could not be opened
+    if (S_ISREG(st.st_mode)) { errno = EBUSY; return -1; }
     NSString *name = [@".wq-caches-lock-quarantine-" stringByAppendingString:NSUUID.UUID.UUIDString];
     if (renameatx_np(library, WQCacheLock, library, name.fileSystemRepresentation, RENAME_EXCL) != 0) return -1;
-    struct stat moved;
-    BOOL same = fstatat(library, name.fileSystemRepresentation, &moved, AT_SYMLINK_NOFOLLOW) == 0 && WQSameObject(&moved, &st);
-    NSString *kind = S_ISLNK(st.st_mode) ? @"link" : S_ISDIR(st.st_mode) ? @"folder" : @"special file";
-    [done addObject:[NSString stringWithFormat:@"moved a non-regular lock (%@%@) to %@", kind,
-                     same ? @"" : @", replaced meanwhile", name]];
-    lock = WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT | O_EXCL, 0600);
-    if (lock < 0) return -1;
-    if (fsync(library) != 0) { int err = errno; close(lock); errno = err; return -1; }
-    [done addObject:@"created a new lock"];
-    return lock;
+    [done addObject:[@"quarantined non-regular lock to " stringByAppendingString:name]];
+    return WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT | O_EXCL, 0600);
 }
 
-static inline BOOL WQCacheSwapBegin(int library, NSString *target)
-{
+static inline BOOL WQCacheSwapBegin(int library, NSString *target) {
     if (!WQCacheSwapRecover(library)) return NO;
     struct stat st;
     if (fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0) {
@@ -325,68 +133,30 @@ static inline BOOL WQCacheSwapBegin(int library, NSString *target)
             fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0) return NO;
     }
     if (!S_ISDIR(st.st_mode)) { errno = EINVAL; return NO; }
-    NSDictionary *record = @{ @"Format": @1, @"Device": @(st.st_dev), @"Inode": @(st.st_ino), @"Target": target };
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-    if (!data) { errno = EINVAL; return NO; }
-    // A failed marker write must never leave a partial marker behind: write a
-    // temporary sibling, flush it, then atomically rename it into place.
-    unlinkat(library, WQCacheMarkerTemp, 0);
-    int marker = WQOpenRegularAt(library, WQCacheMarkerTemp, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (marker < 0) return NO;
-    BOOL durable = WQWriteBytes(marker, data);   // flushes the marker's contents
-    if (close(marker) != 0) durable = NO;
-    if (!durable) {
-        unlinkat(library, WQCacheMarkerTemp, 0);
-        return NO;
-    }
-    if (renameatx_np(library, WQCacheMarkerTemp, library, WQCacheMarker, RENAME_EXCL) != 0) {
-        unlinkat(library, WQCacheMarkerTemp, 0);
-        return NO;
-    }
     if (renameatx_np(library, "Caches", library, WQCacheSaved, RENAME_EXCL) != 0) return NO;
     return symlinkat(target.fileSystemRepresentation, library, "Caches") == 0;
 }
 
-// The App Group folder the container manager hands out tokens for. Inside
-// LiveContainer, NSFileManager returns a stand-in under LiveContainer's own
-// group (<real group>/LiveContainer/Data/AppGroup/<id>); the token is for the
-// real group's Library/Caches, so swapping the stand-in never works (#65).
-static inline NSString *WQGroupRootForPath(NSString *path)
-{
+static inline NSString *WQGroupRootForPath(NSString *path) {
     if (!path.length) return nil;
     NSRange lc = [path rangeOfString:@"/LiveContainer/Data/AppGroup/"];
     if (lc.location == NSNotFound) return path;
     NSString *real = [path substringToIndex:lc.location];
-    // Only a container directly under Shared/AppGroup qualifies.
-    NSString *parent = WQCanonicalVarPath(real.stringByDeletingLastPathComponent);
-    if (![parent isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"]) return path;
-    return real;
+    return [WQCanonicalVarPath(real.stringByDeletingLastPathComponent)
+            isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"] ? real : path;
 }
 
-// The group container root from the path an App Group token covers:
-// "/private/var/mobile/Containers/Shared/AppGroup/<one name>/Library/Caches"
-// gives ".../AppGroup/<one name>"; anything else gives nil.
-static inline NSString *WQGroupRootFromTokenPath(NSString *path)
-{
+static inline NSString *WQGroupRootFromTokenPath(NSString *path) {
     if (!path.length) return nil;
     NSString *p = WQCanonicalVarPath(path);
     if (![p hasSuffix:@"/Library/Caches"]) return nil;
     NSString *root = [p substringToIndex:p.length - @"/Library/Caches".length];
     if (![root.stringByDeletingLastPathComponent isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"]) return nil;
     NSString *name = root.lastPathComponent;
-    if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."]) return nil;
-    return root;
+    return (name.length && ![name isEqualToString:@"."] && ![name isEqualToString:@".."]) ? root : nil;
 }
 
-// The bundle ID the Siri Shortcuts service (siriactionsd) identifies a
-// client by: -[VCAccessSpecifier bundleIdentifierFromTask] (iOS 17.3.1 and
-// 27.2) takes the part after the team ID of the application-identifier
-// entitlement ("TEAMID.bundle.id"), or the code-signing identifier when
-// there is none. allowConnection then refuses any client without an
-// LSBundleRecord under that ID (XPC interrupted, then 4097). nil when
-// neither is there.
-static inline NSString *WQSiriClientBundleID(NSString *applicationIdentifier, NSString *signingIdentifier)
-{
+static inline NSString *WQSiriClientBundleID(NSString *applicationIdentifier, NSString *signingIdentifier) {
     if (applicationIdentifier.length) {
         NSRange dot = [applicationIdentifier rangeOfString:@"."];
         if (dot.location == NSNotFound) return applicationIdentifier;
@@ -396,25 +166,14 @@ static inline NSString *WQSiriClientBundleID(NSString *applicationIdentifier, NS
     return signingIdentifier.length ? signingIdentifier : nil;
 }
 
-// Signulous signs every app under an App ID of its own, "app.<word><digits>.
-// <word><digits>" (seen: app.black2545.jasper7513, issue #95), and keeps the
-// app's own bundle ID unless "Match provisioning identifier" is on. Loose on
-// purpose: only used to name that option in a message.
-static inline BOOL WQSiriIDLooksLikeSignulous(NSString *bundleID)
-{
+static inline BOOL WQSiriIDLooksLikeSignulous(NSString *bundleID) {
     if (!bundleID.length) return NO;
-    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"^app\\.[a-z]+[0-9]+\\.[a-z]+[0-9]+$" options:0 error:nil];
-    return [pattern firstMatchInString:bundleID options:0 range:NSMakeRange(0, bundleID.length)] != nil;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^app\\.[a-z]+[0-9]+\\.[a-z]+[0-9]+$" options:0 error:nil];
+    return [re firstMatchInString:bundleID options:0 range:NSMakeRange(0, bundleID.length)] != nil;
 }
 
-// Apple patched worse_query in iOS 27.3 beta 2 (build 24C5049d; beta 1 was
-// 24C5037i and still works). `build` is kern.osversion, e.g. "24C5049d":
-// iOS major - 3 as a number, a letter per minor-release train, then the build
-// (betas 5xxx, releases below 1000). Patched: every later train and iOS, and
-// in the 24C train every build except betas before 24C5049. NO for an
-// unreadable build.
-static inline BOOL WQWorseQueryPatchedBuild(NSString *build)
-{
+// Patched in iOS 27.3 beta 2 (build 24C5049d; beta 1 was 24C5037i).
+static inline BOOL WQWorseQueryPatchedBuild(NSString *build) {
     const char *s = build.UTF8String;
     if (!s) return NO;
     int major = 0, number = 0, digits = 0;
