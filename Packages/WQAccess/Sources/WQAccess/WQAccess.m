@@ -379,7 +379,7 @@ static void wq_log_recovery_failure(NSString *libraryPath, int error, NSString *
         last = line;
         repeats = 0;
     }
-    wq_log(@"token cache recovery failed: %@; preserved contents retained. Every folder outside WQ Files is refused until this is repaired: Settings → Reset Access Cache.", line);
+    wq_log(@"token cache recovery failed: %@; preserved contents retained. Every folder outside CarrierSwitch is refused until repaired via Diagnostics → Reset Access Cache.", line);
 }
 
 static int64_t wq_query(NSString *target, BOOL altFlags)
@@ -443,7 +443,7 @@ static int64_t wq_query(NSString *target, BOOL altFlags)
     return handle;
 }
 
-static BOOL wq_reset_access_cache(NSString **errorText)
+BOOL wq_reset_access_cache(NSString *_Nullable *_Nullable errorText)
 {
     NSString *group = wq_app_group();
     NSString *root = wq_group_root(group);

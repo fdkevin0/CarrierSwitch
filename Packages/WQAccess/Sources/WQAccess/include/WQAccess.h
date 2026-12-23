@@ -14,5 +14,6 @@ NSString *wq_log_text(void);
 BOOL wq_worse_query_available(void);
 NSString *_Nullable wq_app_group(void);
 BOOL wq_grant(NSString *path);
+BOOL wq_reset_access_cache(NSString *_Nullable *_Nullable errorText);
 
 NS_ASSUME_NONNULL_END

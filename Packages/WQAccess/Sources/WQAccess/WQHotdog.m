@@ -625,12 +625,7 @@ static __attribute__((unused)) NSData *wq_bm_without_extensions(NSData *src)
 // EPERM here must only ever mean a stuck service. One per launch.
 static __attribute__((unused)) NSData *wq_hd_outgoing_bookmark(NSData *bm, BOOL probe)
 {
-    static BOOL keep;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        keep = [NSUserDefaults.standardUserDefaults boolForKey:@"WQHotdogKeepExtensions"];
-    });
-    if (keep || probe) return bm;
+    if (probe) return bm;
     NSData *stripped = wq_bm_without_extensions(bm);
     static dispatch_once_t logged;
     if (stripped.length != bm.length)
@@ -887,7 +882,7 @@ static BOOL wq_hd_carrier(NSData **outBM, NSString **outBlob)
     gHDCarrierSearchFailed = !ok;
     [lock unlock];
     if (!ok) {
-        NSString *reason = WQLocalized(@"no FileProvider carrier; choose a folder under On My iPhone in hotd0g Local Setup");
+        NSString *reason = WQLocalized(@"no FileProvider carrier; choose a folder under On My iPhone");
         wq_log(@"hotdog: %@", reason);
         wq_hd_set_status(reason);
     } else if (outBM && outBlob) {
@@ -1047,28 +1042,22 @@ static NSString *wq_hd_identity_check(void)
     // Only WQ Files' own record can be asked for; another ID is a mismatch
     // whatever LaunchServices says about it.
     int record = seen.length && [seen isEqualToString:installed] ? wq_hd_ls_record_exists(seen) : -1;
-    wq_log(@"hotdog: the Siri Shortcuts service identifies WQ Files as \"%@\" (from %@), installed as \"%@\"; LaunchServices record: %@",
+    wq_log(@"hotdog: the Siri Shortcuts service identifies CarrierSwitch as \"%@\" (from %@), installed as \"%@\"; LaunchServices record: %@",
            seen ?: @"(nothing)",
            appID.length ? [NSString stringWithFormat:@"application-identifier %@", appID]
                         : signing.length ? @"the signing identifier" : @"neither application-identifier nor signing identifier",
            installed, record == 1 ? @"yes" : record == 0 ? @"no" : @"unknown");
     if (!seen.length)
-        return WQLocalized(@"The Siri Shortcuts service, which hotd0g goes through, only answers apps it can identify, and WQ Files' signature has neither an application-identifier nor a signing identifier. Sign WQ Files again with another tool.");
+        return WQLocalized(@"The Siri Shortcuts service (used by hotd0g) requires an identifiable app signature, but this install has neither an application-identifier nor a signing identifier. Re-sign CarrierSwitch with another tool.");
     if (installed.length && ![seen isEqualToString:installed] && WQSiriIDLooksLikeSignulous(seen))
-        return WQLocalizedFormat(@"The Siri Shortcuts service, which hotd0g goes through, only answers installed apps. Signulous signed WQ Files as \"%@\" but installed it as \"%@\". Sign it again in Signulous with Match provisioning identifier turned on (iOS installs it as a new app, so export your backups first).", seen, installed);
+        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signed as \"%@\" but installed as \"%@\". Re-sign in Signulous with Match provisioning identifier enabled.", seen, installed);
     if (installed.length && ![seen isEqualToString:installed])
-        return WQLocalizedFormat(@"The Siri Shortcuts service, which hotd0g goes through, only answers installed apps. It identifies WQ Files by its signature as \"%@\", but WQ Files is installed as \"%@\". Sign WQ Files again so that the application-identifier matches the bundle ID (some signers change one but not the other).", seen, installed);
-    // iOS 16 and 17 need the entitlement (iPadOS 17.7.11 cut off an install
-    // without one and answered the .tipa); iOS 27.0.1 falls back to the
-    // signing identifier; 18 and 26 are untested, and TrollStore Lite runs
-    // there too. This only runs once the service has cut WQ Files off, and
-    // then an install without the entitlement is best fixed with the .tipa
-    // on any version (TrollStore keeps the IPA's entitlements, and the
-    // release IPA has none: entitlements.plist stays portable).
+        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signature identifies \"%@\" while installed as \"%@\". Re-sign CarrierSwitch so application-identifier matches the bundle ID.", seen, installed);
+    // iOS 16 and 17 need the entitlement; iOS 27.0.1 falls back to the signing identifier.
     if (!appID.length)
-        return WQLocalized(@"The Siri Shortcuts service, which hotd0g goes through, cut WQ Files off, and this install's signature has no application-identifier, which the service needs at least on iOS 16 and 17 (TrollStore keeps the IPA's own entitlements, and WQFiles.ipa has none). Install WQFiles-trollstore.tipa from the release with TrollStore; your data stays.");
+        return WQLocalized(@"The Siri Shortcuts service (used by hotd0g) rejected this install because its signature has no application-identifier. Install CarrierSwitch-trollstore.tipa with TrollStore, or re-sign with a provisioning profile.");
     if (record == 0)
-        return WQLocalizedFormat(@"The Siri Shortcuts service, which hotd0g goes through, only answers apps iOS has registered, and iOS has no record of WQ Files (%@) yet. Restart the device; on a jailbroken device, uicache registers it too.", seen);
+        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) has no LaunchServices record for CarrierSwitch (%@) yet. Restart the device (or run uicache if jailbroken).", seen);
     return nil;
 }
 
@@ -1693,7 +1682,7 @@ int64_t wq_hotdog_token(NSString *path)
         [lock lock];
         NSUInteger count = ++failedWithoutCarrier;
         [lock unlock];
-        wq_hd_set_status(WQLocalized(@"no FileProvider carrier, and the plain bookmark route is refused on this iOS version; choose a folder under On My iPhone in hotd0g Local Setup"));
+        wq_hd_set_status(WQLocalized(@"no FileProvider carrier, and plain bookmark route is unavailable on this iOS version; choose a folder under On My iPhone"));
         if (count == 1) wq_log(@"hotdog: %@", detail);
         else if (count % 500 == 0) wq_log(@"hotdog: %lu grants failed without a carrier (latest %@)", (unsigned long)count, canonical);
         return -4;
