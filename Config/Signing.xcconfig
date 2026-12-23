@@ -1,0 +1,13 @@
+// Centralized bundle identifier, App Group, and signing configuration.
+// Contributors may create Config/Signing.local.xcconfig (gitignored) to override locally.
+
+CARRIERSWITCH_BUNDLE_ID = com.aaron.carrierswitch
+CARRIERSWITCH_APP_GROUP = group.$(CARRIERSWITCH_BUNDLE_ID)
+CARRIERSWITCH_TROLLSTORE_TEAM_ID = CSWITCH000
+
+PRODUCT_BUNDLE_IDENTIFIER = $(CARRIERSWITCH_BUNDLE_ID)
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM =
+PROVISIONING_PROFILE_SPECIFIER =
+
+#include? "Signing.local.xcconfig"

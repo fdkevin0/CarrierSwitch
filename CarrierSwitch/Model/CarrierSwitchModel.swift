@@ -3,18 +3,26 @@ import CoreTelephony
 #endif
 import Darwin
 import Foundation
-import SwiftUI
+import Observation
 import WQAccess
 #if canImport(UIKit)
 import UIKit
 #endif
 
-enum CarrierTarget: String, CaseIterable, Identifiable {
+extension CarrierSlot {
+    var title: String { String(localized: .sim(rawValue)) }
+}
+
+enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
     case cmcc, cmhk, ctm, nonPublic
 
     struct Spec {
         let paths: [String]
-        let title, fullName, shortName, code, subtitle: String
+        let title: String
+        let fullName: String
+        let shortName: String
+        let code: String
+        let subtitle: String
     }
 
     var id: String { rawValue }
@@ -22,66 +30,67 @@ enum CarrierTarget: String, CaseIterable, Identifiable {
     var spec: Spec {
         switch self {
         case .cmcc:
-            return Spec(paths: [CarrierPaths.cmcc, CarrierPaths.cmccNamed],
-                        title: String(localized: "China Mobile"),
-                        fullName: String(localized: "China Mobile"),
-                        shortName: "CMCC",
-                        code: "46000",
-                        subtitle: String(localized: "Mainland China"))
+            return Spec(
+                paths: [CarrierPaths.cmcc, CarrierPaths.cmccNamed],
+                title: String(localized: .chinaMobile),
+                fullName: String(localized: .chinaMobile),
+                shortName: "CMCC",
+                code: "46000",
+                subtitle: String(localized: .mainlandChina)
+            )
         case .cmhk:
-            return Spec(paths: [CarrierPaths.cmhk, CarrierPaths.cmhkNamed],
-                        title: "CMHK",
-                        fullName: "CMHK",
-                        shortName: "CMHK",
-                        code: "45412",
-                        subtitle: String(localized: "China Mobile Hong Kong"))
+            return Spec(
+                paths: [CarrierPaths.cmhk, CarrierPaths.cmhkNamed],
+                title: "CMHK",
+                fullName: "CMHK",
+                shortName: "CMHK",
+                code: "45412",
+                subtitle: String(localized: .chinaMobileHongKong)
+            )
         case .ctm:
-            return Spec(paths: [CarrierPaths.ctm, CarrierPaths.ctmNamed],
-                        title: "CTM",
-                        fullName: "CTM",
-                        shortName: "CTM",
-                        code: "45501",
-                        subtitle: String(localized: "Macau"))
+            return Spec(
+                paths: [CarrierPaths.ctm, CarrierPaths.ctmNamed],
+                title: "CTM",
+                fullName: "CTM",
+                shortName: "CTM",
+                code: "45501",
+                subtitle: String(localized: .macau)
+            )
         case .nonPublic:
-            return Spec(paths: [CarrierPaths.nonPublic],
-                        title: "NonPublic",
-                        fullName: "NonPublicNetwork",
-                        shortName: "NonPublic",
-                        code: String(localized: "Generic"),
-                        subtitle: String(localized: "Recommended for Qualcomm modems"))
+            return Spec(
+                paths: [CarrierPaths.nonPublic],
+                title: "NonPublic",
+                fullName: "NonPublicNetwork",
+                shortName: "NonPublic",
+                code: String(localized: .generic),
+                subtitle: String(localized: .recommendedForQualcommModems)
+            )
         }
     }
 
     static func from(path: String?) -> CarrierTarget? {
         guard var value = path, !value.isEmpty else { return nil }
         while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
-        switch (value as NSString).lastPathComponent {
-        case "46000", "CMCC_cn.bundle": return .cmcc
-        case "45412", "CMCC_hk.bundle": return .cmhk
-        case "45501", "CTM_mo.bundle": return .ctm
-        case "NonPublicNetwork.bundle": return .nonPublic
-        default: return nil
+        let component = (value as NSString).lastPathComponent
+        return allCases.first { target in
+            target.spec.paths.contains { ($0 as NSString).lastPathComponent == component }
         }
     }
 }
 
-enum CarrierSlot: Int, CaseIterable, Identifiable {
-    case one = 1, two = 2
-    var id: Int { rawValue }
-    var title: String { String(localized: "SIM \(rawValue)") }
-    var other: CarrierSlot { self == .one ? .two : .one }
-    var linkName: String { self == .one ? CarrierPaths.carrier1 : CarrierPaths.carrier2 }
-}
-
-struct CarrierDescriptor: Equatable {
-    let shortName, fullName, code: String
+struct CarrierDescriptor: Equatable, Sendable {
+    let shortName: String
+    let fullName: String
+    let code: String
     let isKnown: Bool
 
     static var unknown: CarrierDescriptor {
-        CarrierDescriptor(shortName: String(localized: "Unknown"),
-                          fullName: String(localized: "Unknown"),
-                          code: String(localized: "Not Detected"),
-                          isKnown: false)
+        CarrierDescriptor(
+            shortName: String(localized: .unknown),
+            fullName: String(localized: .unknown),
+            code: String(localized: .notDetected),
+            isKnown: false
+        )
     }
 
     static func from(target: CarrierTarget) -> CarrierDescriptor {
@@ -95,10 +104,12 @@ struct CarrierDescriptor: Equatable {
         while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
         let display = (value as NSString).lastPathComponent
         guard !display.isEmpty else { return .unknown }
-        return CarrierDescriptor(shortName: display,
-                                 fullName: display,
-                                 code: String(localized: "Custom Path"),
-                                 isKnown: true)
+        return CarrierDescriptor(
+            shortName: display,
+            fullName: display,
+            code: String(localized: .customPath),
+            isKnown: true
+        )
     }
 
     var summary: String {
@@ -106,16 +117,18 @@ struct CarrierDescriptor: Equatable {
     }
 }
 
-struct BackupRecord: Codable, Equatable {
-    let name, target: String
+struct BackupRecord: Codable, Equatable, Sendable {
+    let name: String
+    let target: String
     let originalDirectoryMode: UInt32
     let createdAt: Date
-    let slot: Int
+    let slot: CarrierSlot
 }
 
 struct ModelAlert: Identifiable, Equatable {
     let id = UUID()
-    let title, message: String
+    let title: String
+    let message: String
 
     static func == (lhs: ModelAlert, rhs: ModelAlert) -> Bool {
         lhs.title == rhs.title && lhs.message == rhs.message
@@ -124,6 +137,7 @@ struct ModelAlert: Identifiable, Equatable {
 
 struct OperationSummary: Identifiable {
     enum Kind { case switched, restored }
+
     let id = UUID()
     let kind: Kind
     let slot: CarrierSlot
@@ -132,47 +146,72 @@ struct OperationSummary: Identifiable {
 
     var before: String { CarrierDescriptor.describe(result.previousTarget).summary }
     var after: String { CarrierDescriptor.describe(result.resultingTarget).summary }
+
     var title: String {
-        kind == .switched ? String(localized: "Switched") : String(localized: "Restored")
+        kind == .switched ? String(localized: .switched) : String(localized: .restored)
     }
+
     var message: String {
         let targetName = CarrierDescriptor.describe(result.resultingTarget).fullName
         if kind == .switched {
-            return String(localized: "\(slot.title) (\(slot.linkName)) now points to \(targetName). Restart iPhone to apply.")
+            return String(localized: .nowPointsTo(slot.title, targetName))
         }
-        return String(localized: "\(slot.title) (\(slot.linkName)) has been restored to \(targetName). Restart iPhone to apply.")
+        return String(localized: .hasBeenRestoredTo(slot.title, targetName))
     }
-    var directoryModeAfter: String { String(format: "%04o", result.directoryModeAfter) }
+
+    var directoryModeAfter: String { DirectoryMode.format(result.directoryModeAfter) }
 }
 
-struct DiagnosticRow: Identifiable {
+struct DiagnosticRow: Identifiable, Equatable {
+    enum Tone: Equatable {
+        case neutral, positive, warning, muted
+    }
+
     let id: String
-    let title, value: String
-    var tint: Color? = nil
+    let title: String
+    let value: String
+    var tone: Tone = .neutral
     var monospaced = false
 
-    init(_ title: String, value: String, tint: Color? = nil, monospaced: Bool = false) {
+    init(_ title: String, value: String, tone: Tone = .neutral, monospaced: Bool = false) {
         self.id = title
         self.title = title
         self.value = value
-        self.tint = tint
+        self.tone = tone
         self.monospaced = monospaced
     }
 }
 
 struct DataSlotDetection: Sendable {
-    let slot: Int
+    let slot: CarrierSlot?
     let source: String
     let detail: String
+
+    init(slot: CarrierSlot?, source: String, detail: String) {
+        self.slot = slot
+        self.source = source
+        self.detail = detail
+    }
 
     static func system() -> DataSlotDetection {
         #if os(iOS)
         let raw = CSDetectActiveDataSlot()
-        return DataSlotDetection(slot: raw.slot, source: raw.source, detail: raw.detail)
+        return DataSlotDetection(slot: CarrierSlot(rawValue: raw.slot), source: raw.source, detail: raw.detail)
         #else
-        return DataSlotDetection(slot: 0, source: "host", detail: "")
+        return DataSlotDetection(slot: nil, source: "host", detail: "")
         #endif
     }
+}
+
+enum FeedbackEvent: Equatable {
+    case success(UUID)
+    case error(UUID)
+    case selection(UUID)
+}
+
+enum DiagnosticsLimits {
+    static let previewLineCount = 80
+    static let exportLineCount = 200
 }
 
 private actor CarrierEngineActor {
@@ -180,21 +219,28 @@ private actor CarrierEngineActor {
     let targetRoots: [CarrierTarget: [String]]?
     let detectSlot: @Sendable () -> DataSlotDetection
 
-    init(directory: String,
-         targetRoots: [CarrierTarget: [String]]? = nil,
-         detectSlot: @escaping @Sendable () -> DataSlotDetection) {
+    init(
+        directory: String,
+        targetRoots: [CarrierTarget: [String]]? = nil,
+        detectSlot: @escaping @Sendable () -> DataSlotDetection
+    ) {
         self.directory = directory
         self.targetRoots = targetRoots
         self.detectSlot = detectSlot
     }
 
-    func inspectAll() -> ([Int: WorkspaceStatus], DataSlotDetection) {
-        ([1: CarrierEngine.inspect(directoryPath: directory, linkName: CarrierPaths.carrier1),
-          2: CarrierEngine.inspect(directoryPath: directory, linkName: CarrierPaths.carrier2)],
-         detectSlot())
+    func inspectAll() -> ([CarrierSlot: WorkspaceStatus], DataSlotDetection) {
+        var statuses: [CarrierSlot: WorkspaceStatus] = [:]
+        for slot in CarrierSlot.allCases {
+            statuses[slot] = CarrierEngine.inspect(directoryPath: directory, linkName: slot.linkName)
+        }
+        return (statuses, detectSlot())
     }
 
-    func runMutation(slot: CarrierSlot, _ op: @Sendable (String, [CarrierTarget: [String]]?) -> OperationResult) -> (OperationResult, WorkspaceStatus) {
+    func runMutation(
+        slot: CarrierSlot,
+        _ op: @Sendable (String, [CarrierTarget: [String]]?) -> OperationResult
+    ) -> (OperationResult, WorkspaceStatus) {
         let result = op(directory, targetRoots)
         let other = CarrierEngine.inspect(directoryPath: directory, linkName: slot.other.linkName)
         return (result, other)
@@ -218,64 +264,72 @@ private actor CarrierEngineActor {
 
 enum CSDateFormatters {
     static let backupName: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"; return f
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        return f
     }()
 }
 
+@Observable
 @MainActor
-final class CarrierSwitchModel: ObservableObject {
-    @Published private(set) var status: WorkspaceStatus?
-    @Published private(set) var isRefreshing = false
-    @Published private(set) var isWorking = false
-    @Published private(set) var backupRecords: [BackupRecord] = []
-    @Published private(set) var selectedSlot: CarrierSlot = .one
-    @Published private(set) var autoDetectedSlot: CarrierSlot?
-    @Published private(set) var autoDetectionMessage = String(localized: "Detecting active data SIM…")
-    @Published private(set) var autoDetectionDetail = ""
-    @Published var selectedTarget: CarrierTarget = .nonPublic
-    @Published var lockAfterSwitch = true
-    @Published var alert: ModelAlert?
-    @Published var operationSummary: OperationSummary?
+final class CarrierSwitchModel {
+    private(set) var status: WorkspaceStatus?
+    private(set) var isRefreshing = false
+    private(set) var isWorking = false
+    private(set) var switchingTarget: CarrierTarget?
+    private(set) var backupRecords: [BackupRecord] = []
+    private(set) var selectedSlot: CarrierSlot = .one
+    private(set) var autoDetectedSlot: CarrierSlot?
+    private(set) var autoDetectionMessage = String(localized: .detectingActiveDataSim)
+    private(set) var autoDetectionDetail = ""
+    private(set) var feedbackEvent: FeedbackEvent?
+    var lockAfterSwitch = true
+    var alert: ModelAlert?
+    var operationSummary: OperationSummary?
 
-    private let engine: CarrierEngineActor
-    private let defaults: UserDefaults
-    private let persistPreferences: Bool
-    private let deviceDescriptionProvider: () -> String
-    private let dataServiceIdentifierProvider: () -> String?
-    private var didStart = false
-    private var statusBySlot: [Int: WorkspaceStatus] = [:]
-    private var slotWasManuallySelected = false
-    private var activeRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private let engine: CarrierEngineActor
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let persistPreferences: Bool
+    @ObservationIgnored private let deviceDescriptionProvider: () -> String
+    @ObservationIgnored private let dataServiceIdentifierProvider: () -> String?
+    @ObservationIgnored private var didStart = false
+    @ObservationIgnored private var statusBySlot: [CarrierSlot: WorkspaceStatus] = [:]
+    @ObservationIgnored private var slotWasManuallySelected = false
+    @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
 
     private enum Key {
         static let backups = "carrierswitch.backupRecords.v2"
-        static let target = "carrierswitch.selectedTarget.v1"
         static let slot = "carrierswitch.selectedSlot.v1"
         static let lock = "carrierswitch.lockAfterSwitch.v1"
     }
 
-    init(directory: String? = nil,
-         targetRoots: [CarrierTarget: [String]]? = nil,
-         defaults: UserDefaults = .standard,
-         persistPreferences: Bool = true,
-         initialSlot: CarrierSlot? = nil,
-         initialBackupRecords: [BackupRecord]? = nil,
-         detectDataSlot: (@Sendable () -> DataSlotDetection)? = nil,
-         deviceDescription: (() -> String)? = nil,
-         dataServiceIdentifier: (() -> String?)? = nil) {
+    init(
+        directory: String? = nil,
+        targetRoots: [CarrierTarget: [String]]? = nil,
+        defaults: UserDefaults = .standard,
+        persistPreferences: Bool = true,
+        initialSlot: CarrierSlot? = nil,
+        initialBackupRecords: [BackupRecord]? = nil,
+        detectDataSlot: (@Sendable () -> DataSlotDetection)? = nil,
+        deviceDescription: (() -> String)? = nil,
+        dataServiceIdentifier: (() -> String?)? = nil
+    ) {
         self.defaults = defaults
         self.deviceDescriptionProvider = deviceDescription ?? Self.defaultDeviceDescription
         self.dataServiceIdentifierProvider = dataServiceIdentifier ?? Self.defaultDataServiceIdentifier
-        self.engine = CarrierEngineActor(directory: directory ?? CarrierPaths.bundleLinks,
-                                         targetRoots: targetRoots,
-                                         detectSlot: detectDataSlot ?? { DataSlotDetection.system() })
+        self.engine = CarrierEngineActor(
+            directory: directory ?? CarrierPaths.bundleLinks,
+            targetRoots: targetRoots,
+            detectSlot: detectDataSlot ?? { DataSlotDetection.system() }
+        )
         self.persistPreferences = persistPreferences
 
         if persistPreferences {
-            if let raw = defaults.string(forKey: Key.target), let t = CarrierTarget(rawValue: raw) { selectedTarget = t }
             if let s = CarrierSlot(rawValue: defaults.integer(forKey: Key.slot)) { selectedSlot = s }
             if defaults.object(forKey: Key.lock) != nil { lockAfterSwitch = defaults.bool(forKey: Key.lock) }
-            if let data = defaults.data(forKey: Key.backups), let recs = try? JSONDecoder().decode([BackupRecord].self, from: data) {
+            if let data = defaults.data(forKey: Key.backups),
+               let recs = try? JSONDecoder().decode([BackupRecord].self, from: data) {
                 backupRecords = recs
             }
         }
@@ -301,19 +355,29 @@ final class CarrierSwitchModel: ObservableObject {
 
     // MARK: - Derived State
 
+    var currentTarget: CarrierTarget? { CarrierTarget.from(path: status?.linkTarget) }
     var currentDescriptor: CarrierDescriptor { CarrierDescriptor.describe(status?.linkTarget) }
-    var selectedDescriptor: CarrierDescriptor { CarrierDescriptor.from(target: selectedTarget) }
-    func descriptor(for slot: CarrierSlot) -> CarrierDescriptor { CarrierDescriptor.describe(statusBySlot[slot.rawValue]?.linkTarget) }
-    var isCurrentTargetSelected: Bool { CarrierTarget.from(path: status?.linkTarget) == selectedTarget }
+    func descriptor(for slot: CarrierSlot) -> CarrierDescriptor {
+        CarrierDescriptor.describe(statusBySlot[slot]?.linkTarget)
+    }
+
     var isDirectoryLocked: Bool { status?.directoryLocked ?? false }
     var backups: [BackupItem] { status?.backups ?? [] }
-    var backupRecord: BackupRecord? { backupRecords.first { $0.slot == selectedSlot.rawValue } }
+    var backupRecord: BackupRecord? { backupRecords.first { $0.slot == selectedSlot } }
     var activeBackup: BackupItem? { backupRecord.flatMap { rec in backups.first { $0.name == rec.name } } }
 
-    var canSwitch: Bool {
+    var isLinkHealthy: Bool {
         guard let status else { return false }
-        return status.accessReady && status.linkKind == .symbolicLink &&
-            !isCurrentTargetSelected && !isWorking && !isRefreshing && !status.directoryLocked
+        return status.accessReady && status.linkKind == .symbolicLink
+    }
+
+    func canSwitch(to target: CarrierTarget) -> Bool {
+        guard let status else { return false }
+        return status.accessReady
+            && status.linkKind == .symbolicLink
+            && target != currentTarget
+            && !isWorking
+            && !isRefreshing
     }
 
     var oldAutomaticBackups: [BackupItem] {
@@ -322,79 +386,129 @@ final class CarrierSwitchModel: ObservableObject {
         return auto.filter { $0.name != newest.name }
     }
 
-    var switchButtonTitle: String {
-        if isWorking { return String(localized: "Switching…") }
-        if let status, !status.accessReady { return String(localized: "Access Required") }
-        if isCurrentTargetSelected { return String(localized: "Already Active") }
-        if isDirectoryLocked { return String(localized: "Unlock Directory First") }
-        return String(localized: "Switch to \(selectedTarget.spec.shortName)")
-    }
-
     var accessBannerTitle: String {
-        guard let status else { return String(localized: "Checking…") }
-        return status.directoryExists ? String(localized: "File Access Required") : String(localized: "BundleLinks Not Found")
+        guard let status else { return String(localized: .checking) }
+        return status.directoryExists
+            ? String(localized: .fileAccessRequired)
+            : String(localized: .bundleLinksNotFound)
     }
 
     var accessBannerMessage: String {
-        guard let status else { return String(localized: "Checking…") }
+        guard let status else { return String(localized: .checking) }
         return status.directoryExists
-            ? String(localized: "Choose any folder under On My iPhone as a temporary transfer folder for hotd0g. Existing files are not modified.")
-            : String(localized: "Make sure a SIM card is inserted and Carrier Bundles have been initialized.")
+            ? String(localized: .chooseAnyFolderUnderOnMyIPhoneAsATemporaryTransferFolderForHotd0GExistingFilesAreNotModified)
+            : String(localized: .makeSureASimCardIsInsertedAndCarrierBundlesHaveBeenInitialized)
     }
 
-    var statusAccessErrorText: String? { status?.accessError.map { formatError($0, slot: selectedSlot) } }
+    var statusAccessErrorText: String? {
+        status?.accessError.map { formatError($0, slot: selectedSlot) }
+    }
 
-    var switchConfirmationMessage: String {
+    func switchConfirmationMessage(for target: CarrierTarget) -> String {
+        let destination = CarrierDescriptor.from(target: target).summary
+        let lockedMode = DirectoryMode.format(DirectoryMode.locked)
         var lines = [
-            String(localized: "Change \(selectedSlot.title) (\(selectedSlot.linkName)) from \(currentDescriptor.summary) to \(selectedDescriptor.summary)."),
-            String(localized: "The current symlink will be saved as a backup."),
+            String(localized: .changeFromTo(selectedSlot.title, currentDescriptor.summary, destination)),
+            String(localized: .theCurrentSymlinkWillBeSavedAsABackup),
         ]
-        if lockAfterSwitch {
-            lines.append(String(localized: "BundleLinks will be locked to 0555 after switching."))
+        if isDirectoryLocked {
+            lines.append(String(localized: .bundleLinksWillBeUnlockedTemporarilyAndLockedAgainAfterSwitching(lockedMode)))
+        } else if lockAfterSwitch {
+            lines.append(String(localized: .bundleLinksWillBeLockedAfterSwitching(lockedMode)))
         }
-        lines.append(String(localized: "Restart iPhone for changes to take effect."))
+        lines.append(String(localized: .restartIPhoneForChangesToTakeEffect))
         return lines.joined(separator: "\n\n")
+    }
+
+    func restoreDirectoryMode(for item: BackupItem) -> UInt32 {
+        backupRecord?.name == item.name
+            ? (backupRecord?.originalDirectoryMode ?? DirectoryMode.writable)
+            : DirectoryMode.writable
+    }
+
+    func restoreConfirmationMessage(for item: BackupItem) -> String {
+        let summary = CarrierDescriptor.describe(item.target).summary
+        let modeText = DirectoryMode.format(restoreDirectoryMode(for: item))
+        return String(localized: .restoreToAndSetDirectoryPermissionsToTheCurrentLinkWillBeSavedAsABackupRestartIPhoneToApply(
+            selectedSlot.title,
+            summary,
+            modeText
+        ))
+    }
+
+    func backupCreatedDate(for item: BackupItem) -> Date {
+        if let record = backupRecord, record.name == item.name {
+            return record.createdAt
+        }
+        return item.savedAt
     }
 
     var diagnosticRows: [DiagnosticRow] {
         var rows: [DiagnosticRow] = []
         if let status {
-            rows.append(DiagnosticRow(String(localized: "File Access"),
-                                      value: status.accessReady ? String(localized: "Ready") : String(localized: "Unavailable"),
-                                      tint: status.accessReady ? .green : .orange))
-            rows.append(DiagnosticRow(String(localized: "Selected Slot"), value: "\(selectedSlot.title) · \(selectedSlot.linkName)"))
-            rows.append(DiagnosticRow(String(localized: "Data SIM"), value: autoDetectionMessage))
+            rows.append(DiagnosticRow(
+                String(localized: .fileAccess),
+                value: status.accessReady ? String(localized: .ready) : String(localized: .unavailable),
+                tone: status.accessReady ? .positive : .warning
+            ))
+            rows.append(DiagnosticRow(
+                String(localized: .selectedSlot),
+                value: "\(selectedSlot.title) · \(selectedSlot.linkName)"
+            ))
+            rows.append(DiagnosticRow(String(localized: .dataSim), value: autoDetectionMessage))
             if !autoDetectionDetail.isEmpty {
-                rows.append(DiagnosticRow(String(localized: "Detection Source"), value: autoDetectionDetail, monospaced: true))
+                rows.append(DiagnosticRow(
+                    String(localized: .detectionSource),
+                    value: autoDetectionDetail,
+                    monospaced: true
+                ))
             }
             let permText = status.directoryLocked
-                ? String(localized: "Locked (\(status.directoryModeString))")
-                : String(localized: "Writable (\(status.directoryModeString))")
-            rows.append(DiagnosticRow(String(localized: "Permissions"), value: permText, tint: status.directoryLocked ? .orange : nil))
-            rows.append(DiagnosticRow(String(localized: "Link Kind"), value: Self.linkKindText(status.linkKind)))
-            rows.append(DiagnosticRow(String(localized: "Target"), value: currentDescriptor.summary))
-            let targetReadable: String
-            if status.linkTargetExists {
-                targetReadable = status.linkTargetIsDirectory
-                    ? String(localized: "Readable (Directory)")
-                    : String(localized: "Readable")
+                ? String(localized: .locked(status.directoryModeString))
+                : String(localized: .writable(status.directoryModeString))
+            rows.append(DiagnosticRow(
+                String(localized: .permissions),
+                value: permText,
+                tone: status.directoryLocked ? .warning : .neutral
+            ))
+            rows.append(DiagnosticRow(String(localized: .linkKind), value: Self.linkKindText(status.linkKind)))
+            rows.append(DiagnosticRow(String(localized: .target), value: currentDescriptor.summary))
+            let targetReadable: String = if status.linkTargetExists {
+                status.linkTargetIsDirectory
+                    ? String(localized: .readableDirectory)
+                    : String(localized: .readable)
             } else {
-                targetReadable = String(localized: "Unverifiable in Sandbox")
+                String(localized: .unverifiableInSandbox)
             }
-            rows.append(DiagnosticRow(String(localized: "Target Readable"), value: targetReadable))
-            rows.append(DiagnosticRow(String(localized: "Backups"), value: "\(status.backups.count)"))
-            rows.append(DiagnosticRow("worse_query",
-                                      value: status.worseQueryAvailable ? String(localized: "Available") : String(localized: "Unavailable"),
-                                      tint: status.worseQueryAvailable ? .green : .secondary))
-            rows.append(DiagnosticRow("App Group", value: status.appGroupIdentifier ?? String(localized: "None"), monospaced: true))
+            rows.append(DiagnosticRow(String(localized: .targetReadable), value: targetReadable))
+            rows.append(DiagnosticRow(String(localized: .backups), value: "\(status.backups.count)"))
+            rows.append(DiagnosticRow(
+                "worse_query",
+                value: status.worseQueryAvailable ? String(localized: .available) : String(localized: .unavailable),
+                tone: status.worseQueryAvailable ? .positive : .muted
+            ))
+            rows.append(DiagnosticRow(
+                "App Group",
+                value: status.appGroupIdentifier ?? String(localized: .none),
+                monospaced: true
+            ))
             rows.append(DiagnosticRow("hotd0g", value: status.hotdogStatus, monospaced: true))
-            rows.append(DiagnosticRow(String(localized: "hotd0g Marker"),
-                                      value: Self.carrierStateText(status.hotdogCarrierState),
-                                      tint: status.accessReady ? .green : .orange))
+            rows.append(DiagnosticRow(
+                String(localized: .hotd0GMarker),
+                value: Self.carrierStateText(status.hotdogCarrierState),
+                tone: status.accessReady ? .positive : .warning
+            ))
         }
         rows.append(DiagnosticRow("BundleLinks", value: status?.directoryPath ?? CarrierPaths.bundleLinks, monospaced: true))
-        rows.append(DiagnosticRow(String(localized: "System"), value: deviceDescriptionProvider()))
+        rows.append(DiagnosticRow(String(localized: .system), value: deviceDescriptionProvider()))
         return rows
+    }
+
+    func accessLogTail(maxLines: Int = DiagnosticsLimits.previewLineCount) -> String {
+        let raw = wq_log_text()
+        guard !raw.isEmpty else { return "" }
+        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.suffix(maxLines).joined(separator: "\n")
     }
 
     // MARK: - Lifecycle, Refresh & Telephony
@@ -408,8 +522,7 @@ final class CarrierSwitchModel: ObservableObject {
     func refresh() {
         guard !isWorking else { return }
         if activeRefreshTask != nil { return }
-        let task = Task { await runRefresh() }
-        activeRefreshTask = task
+        activeRefreshTask = Task { await runRefresh() }
     }
 
     func refreshNow() async {
@@ -440,9 +553,9 @@ final class CarrierSwitchModel: ObservableObject {
         }
     }
 
-    private func adopt(_ statuses: [Int: WorkspaceStatus]) {
+    private func adopt(_ statuses: [CarrierSlot: WorkspaceStatus]) {
         statusBySlot = statuses
-        status = statuses[selectedSlot.rawValue] ?? statuses[1] ?? statuses[2]
+        status = statuses[selectedSlot] ?? statuses[.one] ?? statuses[.two]
         let survivors = backupRecords.filter { rec in
             guard let s = statuses[rec.slot], s.accessReady else { return true }
             return s.backups.contains { $0.name == rec.name }
@@ -455,14 +568,14 @@ final class CarrierSwitchModel: ObservableObject {
 
     private func applyTelephonyDetection(_ detection: DataSlotDetection) {
         autoDetectionDetail = detection.detail.isEmpty ? detection.source : "\(detection.source): \(detection.detail)"
-        if status?.accessReady == true, let slot = CarrierSlot(rawValue: detection.slot) {
+        if status?.accessReady == true, let slot = detection.slot {
             autoDetectedSlot = slot
-            autoDetectionMessage = String(localized: "Active data SIM: \(slot.title) (\(descriptor(for: slot).shortName))")
+            autoDetectionMessage = String(localized: .activeDataSim(slot.title, descriptor(for: slot).shortName))
             applyAutoSelectedSlotIfNeeded()
             return
         }
         autoDetectedSlot = nil
-        autoDetectionMessage = String(localized: "Could not detect active data SIM. Select a slot manually.")
+        autoDetectionMessage = String(localized: .couldNotDetectActiveDataSimSelectASlotManually)
     }
 
     private func applyAutoSelectedSlotIfNeeded() {
@@ -474,19 +587,17 @@ final class CarrierSwitchModel: ObservableObject {
 
     private func setSelectedSlot(_ slot: CarrierSlot) {
         selectedSlot = slot
-        status = statusBySlot[slot.rawValue]
+        status = statusBySlot[slot]
         if persistPreferences { defaults.set(slot.rawValue, forKey: Key.slot) }
     }
 
     func selectSlot(_ slot: CarrierSlot) {
         guard !isWorking else { return }
         slotWasManuallySelected = true
-        if slot != selectedSlot { setSelectedSlot(slot) }
-    }
-
-    func selectTarget(_ target: CarrierTarget) {
-        selectedTarget = target
-        if persistPreferences { defaults.set(target.rawValue, forKey: Key.target) }
+        if slot != selectedSlot {
+            setSelectedSlot(slot)
+            feedbackEvent = .selection(UUID())
+        }
     }
 
     func setLockAfterSwitch(_ value: Bool) {
@@ -502,8 +613,8 @@ final class CarrierSwitchModel: ObservableObject {
         let (result, other) = await engine.runMutation(slot: slot, op)
         isWorking = false
         var next = statusBySlot
-        next[slot.rawValue] = result.status
-        next[slot.other.rawValue] = other
+        next[slot] = result.status
+        next[slot.other] = other
         adopt(next)
         return result
     }
@@ -519,34 +630,59 @@ final class CarrierSwitchModel: ObservableObject {
         let result = await performWrite(slot: slot) { dir, _ in
             CarrierEngine.setBundleLinksLocked(directoryPath: dir, locked: locked, linkName: slot.linkName)
         }
-        if !result.ok {
-            alert = ModelAlert(title: locked ? String(localized: "Lock Failed") : String(localized: "Unlock Failed"),
-                               message: formatFailure(result, slot: slot))
+        if result.ok {
+            feedbackEvent = .selection(UUID())
+        } else {
+            feedbackEvent = .error(UUID())
+            alert = ModelAlert(
+                title: locked ? String(localized: .lockFailed) : String(localized: .unlockFailed),
+                message: formatFailure(result, slot: slot)
+            )
         }
     }
 
-    func performSwitch() {
-        Task { await performSwitchNow() }
+    func performSwitch(to target: CarrierTarget) {
+        Task { await performSwitchNow(to: target) }
     }
 
-    func performSwitchNow() async {
+    func performSwitchNow(to target: CarrierTarget) async {
         await waitForPendingRefresh()
-        guard canSwitch else { return }
-        let slot = selectedSlot, target = selectedTarget, lock = lockAfterSwitch
+        guard canSwitch(to: target) else { return }
+        let slot = selectedSlot
+        let lock = lockAfterSwitch
         let backup = "\(slot.linkName).carrierswitch-\(CSDateFormatters.backupName.string(from: Date()))-\(UUID().uuidString.prefix(6)).bak"
+        switchingTarget = target
+        defer { switchingTarget = nil }
+
         let result = await performWrite(slot: slot) { dir, roots in
-            CarrierEngine.switchLink(directoryPath: dir, linkName: slot.linkName,
-                                     targets: roots?[target] ?? target.spec.paths,
-                                     backupName: backup, lockDirectory: lock)
+            CarrierEngine.switchLink(
+                directoryPath: dir,
+                linkName: slot.linkName,
+                targets: roots?[target] ?? target.spec.paths,
+                backupName: backup,
+                lockDirectory: lock
+            )
         }
         if result.ok {
             if let name = result.backupName, let prev = result.previousTarget {
-                replaceBackupRecord(BackupRecord(name: name, target: prev, originalDirectoryMode: result.directoryModeBefore,
-                                                 createdAt: Date(), slot: slot.rawValue))
+                replaceBackupRecord(BackupRecord(
+                    name: name,
+                    target: prev,
+                    originalDirectoryMode: result.directoryModeBefore,
+                    createdAt: Date(),
+                    slot: slot
+                ))
             }
-            operationSummary = OperationSummary(kind: .switched, slot: slot, result: result, warnings: result.warnings.map(formatWarning))
+            feedbackEvent = .success(UUID())
+            operationSummary = OperationSummary(
+                kind: .switched,
+                slot: slot,
+                result: result,
+                warnings: result.warnings.map(formatWarning)
+            )
         } else {
-            alert = ModelAlert(title: String(localized: "Switch Failed"), message: formatFailure(result, slot: slot))
+            feedbackEvent = .error(UUID())
+            alert = ModelAlert(title: String(localized: .switchFailed), message: formatFailure(result, slot: slot))
         }
     }
 
@@ -556,20 +692,37 @@ final class CarrierSwitchModel: ObservableObject {
 
     func restoreBackupNow(named name: String) async {
         await waitForPendingRefresh()
-        guard !isWorking, backups.contains(where: { $0.name == name }) else { return }
+        guard !isWorking, let item = backups.first(where: { $0.name == name }) else { return }
         let slot = selectedSlot
-        let mode: UInt32 = backupRecord?.name == name ? (backupRecord?.originalDirectoryMode ?? 0o755) : 0o755
+        let mode = restoreDirectoryMode(for: item)
         let result = await performWrite(slot: slot) { dir, _ in
-            CarrierEngine.restoreBackup(directoryPath: dir, linkName: slot.linkName, backupName: name, restoreDirectoryMode: mode)
+            CarrierEngine.restoreBackup(
+                directoryPath: dir,
+                linkName: slot.linkName,
+                backupName: name,
+                restoreDirectoryMode: mode
+            )
         }
         if result.ok {
             if let saved = result.savedCurrentAs, let prev = result.previousTarget {
-                replaceBackupRecord(BackupRecord(name: saved, target: prev, originalDirectoryMode: result.directoryModeAfter,
-                                                 createdAt: Date(), slot: slot.rawValue))
+                replaceBackupRecord(BackupRecord(
+                    name: saved,
+                    target: prev,
+                    originalDirectoryMode: result.directoryModeAfter,
+                    createdAt: Date(),
+                    slot: slot
+                ))
             }
-            operationSummary = OperationSummary(kind: .restored, slot: slot, result: result, warnings: result.warnings.map(formatWarning))
+            feedbackEvent = .success(UUID())
+            operationSummary = OperationSummary(
+                kind: .restored,
+                slot: slot,
+                result: result,
+                warnings: result.warnings.map(formatWarning)
+            )
         } else {
-            alert = ModelAlert(title: String(localized: "Restore Failed"), message: formatFailure(result, slot: slot))
+            feedbackEvent = .error(UUID())
+            alert = ModelAlert(title: String(localized: .restoreFailed), message: formatFailure(result, slot: slot))
         }
     }
 
@@ -580,9 +733,15 @@ final class CarrierSwitchModel: ObservableObject {
         let result = await performWrite(slot: slot) { dir, _ in
             CarrierEngine.deleteBackups(directoryPath: dir, linkName: slot.linkName, backupNames: names)
         }
-        if !result.ok { return ModelAlert(title: String(localized: "Delete Failed"), message: formatFailure(result, slot: slot)) }
+        if !result.ok {
+            feedbackEvent = .error(UUID())
+            return ModelAlert(title: String(localized: .deleteFailed), message: formatFailure(result, slot: slot))
+        }
+        feedbackEvent = .selection(UUID())
         let warnings = result.warnings.map(formatWarning)
-        return warnings.isEmpty ? nil : ModelAlert(title: String(localized: "Deleted With Warnings"), message: warnings.joined(separator: "\n"))
+        return warnings.isEmpty
+            ? nil
+            : ModelAlert(title: String(localized: .deletedWithWarnings), message: warnings.joined(separator: "\n"))
     }
 
     func setCarrierFolder(_ url: URL) {
@@ -593,9 +752,44 @@ final class CarrierSwitchModel: ObservableObject {
             wq_hotdog_reset()
             refresh()
         } else {
-            alert = ModelAlert(title: String(localized: "Invalid Folder"),
-                               message: String(localized: "Choose a regular folder under On My iPhone rather than a system directory."))
+            feedbackEvent = .error(UUID())
+            alert = ModelAlert(
+                title: String(localized: .invalidFolder),
+                message: String(localized: .chooseARegularFolderUnderOnMyIPhoneRatherThanASystemDirectory)
+            )
         }
+    }
+
+    func resetAccessCache() async -> ModelAlert? {
+        await waitForPendingRefresh()
+        guard !isWorking else { return nil }
+        wq_hotdog_reset()
+
+        var errorText: NSString?
+        let hasAppGroup = status?.appGroupIdentifier != nil
+        let cacheResetOK = !hasAppGroup || wq_reset_access_cache(&errorText)
+        await refreshNow()
+
+        if !cacheResetOK {
+            feedbackEvent = .error(UUID())
+            return ModelAlert(
+                title: String(localized: .resetFailed),
+                message: (errorText as String?) ?? String(localized: .couldNotResetTheAccessCache)
+            )
+        }
+        feedbackEvent = .success(UUID())
+        return nil
+    }
+
+    static func redactDiagnostics(_ text: String) -> String {
+        let pattern = #"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"#
+        return text.replacingOccurrences(of: pattern, with: "<redacted-uuid>", options: .regularExpression)
+    }
+
+    static func maskIdentifier(_ identifier: String?) -> String {
+        guard let identifier, !identifier.isEmpty else { return "—" }
+        guard identifier.count > 4 else { return "••••" }
+        return "••••" + identifier.suffix(4)
     }
 
     func loadDiagnosticsText() async -> String {
@@ -606,14 +800,14 @@ final class CarrierSwitchModel: ObservableObject {
         }
         lines.append("")
         lines += diagnosticRows.map { "\($0.title): \($0.value)" }
-        lines.append("dataServiceIdentifier: \(dataServiceIdentifierProvider() ?? "—")")
+        lines.append("dataServiceIdentifier: \(Self.maskIdentifier(dataServiceIdentifierProvider()))")
         lines.append("linkTarget: \(status?.linkTarget ?? "—")")
         if let err = statusAccessErrorText { lines.append("accessError: \(err)") }
         lines += await engine.statLines(linkName: selectedSlot.linkName)
         lines += ["", "— Access log (tail) —"]
-        let log = wq_log_text()
-        lines.append(log.isEmpty ? "(empty)" : String(log.suffix(12000)))
-        return lines.joined(separator: "\n")
+        let log = accessLogTail(maxLines: DiagnosticsLimits.exportLineCount)
+        lines.append(log.isEmpty ? "(empty)" : log)
+        return Self.redactDiagnostics(lines.joined(separator: "\n"))
     }
 
     // MARK: - Persistence & Formatting
@@ -632,72 +826,75 @@ final class CarrierSwitchModel: ObservableObject {
     private func formatError(_ error: EngineError, slot: CarrierSlot) -> String {
         func detail(_ s: String) -> String { s.isEmpty ? "" : " (\(s))" }
         switch error {
-        case .invalidPath(let d): return String(localized: "Invalid target or directory path") + detail(d)
-        case .invalidLinkName: return String(localized: "Unsupported slot link name")
-        case .invalidBackupName: return String(localized: "Invalid backup filename")
-        case .directoryMissing: return String(localized: "BundleLinks directory not found")
-        case .directoryNotFolder: return String(localized: "BundleLinks path is not a directory")
-        case .accessDenied(let d): return String(localized: "Permission denied for BundleLinks") + detail(d)
-        case .linkMissing: return String(localized: "\(slot.linkName) not found. No changes were made.")
-        case .linkNotSymlink: return String(localized: "\(slot.linkName) is not a symbolic link. No changes were made.")
-        case .backupExists(let d): return String(localized: "Backup file already exists") + detail(d)
-        case .backupNotFound: return String(localized: "Backup not found or is no longer a valid symbolic link")
-        case .targetMissing(let d): return String(localized: "Target carrier bundle not found") + detail(d)
-        case .unlockFailed(let d): return String(localized: "Could not temporarily unlock BundleLinks") + detail(d)
-        case .backupRenameFailed(let d): return String(localized: "Could not back up the current symbolic link") + detail(d)
-        case .symlinkCreateFailed(let d): return String(localized: "Could not create the new symbolic link") + detail(d)
-        case .linkActivateFailed(let d): return String(localized: "Could not activate the new symbolic link") + detail(d)
-        case .verifyMismatch: return String(localized: "Verification failed after writing; rollback was attempted")
-        case .restoreFailed(let d): return String(localized: "Could not restore the selected backup") + detail(d)
-        case .deleteFailed(let del, let tot): return String(localized: "Deleted \(del) backup(s); \(tot - del) failed")
-        case .chmodFailed(let d): return String(localized: "Could not update BundleLinks permissions") + detail(d)
+        case .invalidPath(let d): return String(localized: .invalidTargetOrDirectoryPath) + detail(d)
+        case .invalidLinkName: return String(localized: .unsupportedSlotLinkName)
+        case .invalidBackupName: return String(localized: .invalidBackupFilename)
+        case .directoryMissing: return String(localized: .bundleLinksDirectoryNotFound)
+        case .directoryNotFolder: return String(localized: .bundleLinksPathIsNotADirectory)
+        case .accessDenied(let d): return String(localized: .permissionDeniedForBundleLinks) + detail(d)
+        case .linkMissing: return String(localized: .notFoundNoChangesWereMade(slot.linkName))
+        case .linkNotSymlink: return String(localized: .isNotASymbolicLinkNoChangesWereMade(slot.linkName))
+        case .backupExists(let d): return String(localized: .backupFileAlreadyExists) + detail(d)
+        case .backupNotFound: return String(localized: .backupNotFoundOrIsNoLongerAValidSymbolicLink)
+        case .targetMissing(let d): return String(localized: .targetCarrierBundleNotFound) + detail(d)
+        case .unlockFailed(let d): return String(localized: .couldNotTemporarilyUnlockBundleLinks) + detail(d)
+        case .backupRenameFailed(let d): return String(localized: .couldNotBackUpTheCurrentSymbolicLink) + detail(d)
+        case .symlinkCreateFailed(let d): return String(localized: .couldNotCreateTheNewSymbolicLink) + detail(d)
+        case .linkActivateFailed(let d): return String(localized: .couldNotActivateTheNewSymbolicLink) + detail(d)
+        case .verifyMismatch: return String(localized: .verificationFailedAfterWritingRollbackWasAttempted)
+        case .restoreFailed(let d): return String(localized: .couldNotRestoreTheSelectedBackup) + detail(d)
+        case .deleteFailed(let del, let tot): return String(localized: .deletedBackupSFailed(del, tot - del))
+        case .chmodFailed(let d): return String(localized: .couldNotUpdateBundleLinksPermissions) + detail(d)
         }
     }
 
     private func formatWarning(_ warning: EngineWarning) -> String {
         switch warning {
-        case .unverifiedTarget(let d): return String(localized: "Target could not be pre-verified (\(d)); symlink was written in order.")
-        case .pruneSkipped: return String(localized: "Could not confirm the newest backup; older automatic backups were kept.")
-        case .pruneItemFailed(let n, let r): return String(localized: "Could not remove old backup \(n) (\(r)).")
-        case .lockFailed(let d): return String(localized: "Operation succeeded, but locking BundleLinks failed (\(d)).")
-        case .modeRestoreFailed(let d): return String(localized: "Could not restore directory permissions (\(d)).")
-        case .rollbackLinkChanged: return String(localized: "The symlink changed during rollback and was left untouched. Check backups.")
-        case .rollbackFailed(let d): return String(localized: "Rollback did not complete (\(d)).")
-        case .deleteItemFailed(let n, let r): return String(localized: "Could not delete backup \(n) (\(r)).")
+        case .unverifiedTarget(let d): return String(localized: .targetCouldNotBePreVerifiedSymlinkWasWrittenInOrder(d))
+        case .pruneSkipped: return String(localized: .couldNotConfirmTheNewestBackupOlderAutomaticBackupsWereKept)
+        case .pruneItemFailed(let n, let r): return String(localized: .couldNotRemoveOldBackup(n, r))
+        case .lockFailed(let d): return String(localized: .operationSucceededButLockingBundleLinksFailed(d))
+        case .modeRestoreFailed(let d): return String(localized: .couldNotRestoreDirectoryPermissions(d))
+        case .rollbackLinkChanged: return String(localized: .theSymlinkChangedDuringRollbackAndWasLeftUntouchedCheckBackups)
+        case .rollbackFailed(let d): return String(localized: .rollbackDidNotComplete(d))
+        case .deleteItemFailed(let n, let r): return String(localized: .couldNotDeleteBackup(n, r))
         }
     }
 
     private func formatFailure(_ result: OperationResult, slot: CarrierSlot) -> String {
-        var parts = [result.error.map { formatError($0, slot: slot) } ?? String(localized: "Operation failed")]
+        var parts = [result.error.map { formatError($0, slot: slot) } ?? String(localized: .operationFailed)]
         if result.rollbackAttempted {
-            parts.append(result.rollbackSucceeded
-                ? String(localized: "Changes were rolled back automatically.")
-                : String(localized: "Automatic rollback did not complete. Verify the current symlink."))
+            parts.append(
+                result.rollbackSucceeded
+                    ? String(localized: .changesWereRolledBackAutomatically)
+                    : String(localized: .automaticRollbackDidNotCompleteVerifyTheCurrentSymlink)
+            )
         }
         let warnings = result.warnings.map(formatWarning)
         if !warnings.isEmpty { parts.append(warnings.joined(separator: "\n")) }
         if case .unlockFailed = result.error {
-            parts.append(String(localized: "BundleLinks is currently read-only. Restore permissions to 0755 in a file manager and disable Lock After Switch before retrying."))
+            let writableMode = DirectoryMode.format(DirectoryMode.writable)
+            parts.append(String(localized: .bundleLinksIsCurrentlyReadOnlyRestorePermissionsToInAFileManagerAndDisableLockAfterSwitchBeforeRetrying(writableMode)))
         }
         return parts.joined(separator: "\n\n")
     }
 
     static func linkKindText(_ kind: LinkKind) -> String {
         switch kind {
-        case .missing: return String(localized: "Missing")
-        case .symbolicLink: return String(localized: "Symbolic Link")
-        case .directory: return String(localized: "Directory")
-        case .regularFile: return String(localized: "Regular File")
-        case .other: return String(localized: "Other")
+        case .missing: return String(localized: .missing)
+        case .symbolicLink: return String(localized: .symbolicLink)
+        case .directory: return String(localized: .directory)
+        case .regularFile: return String(localized: .regularFile)
+        case .other: return String(localized: .other)
         }
     }
 
-    static func carrierStateText(_ state: Int) -> String {
+    static func carrierStateText(_ state: WQHotdogCarrierState) -> String {
         switch state {
-        case 0: return String(localized: "Not Configured")
-        case 1: return String(localized: "Unverified")
-        case 2: return String(localized: "Ready")
-        default: return String(localized: "Unknown")
+        case .missing: return String(localized: .notConfigured)
+        case .unchecked: return String(localized: .unverified)
+        case .ready: return String(localized: .ready)
+        @unknown default: return String(localized: .unknown)
         }
     }
 }

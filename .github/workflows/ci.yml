@@ -14,15 +14,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run WQAccess package tests
-        run: swift test --package-path Packages/WQAccess
-      - name: Run host unit tests
-        run: >
-          xcodebuild test
-          -project CarrierSwitch.xcodeproj
-          -scheme CarrierSwitchTests
-          -destination 'platform=macOS'
-          CODE_SIGNING_ALLOWED=NO
+      - name: Run WQAccess package tests & iOS Simulator Full Test Plan
+        run: ./Scripts/test.sh all
       - name: Build iOS app (generic arm64)
         run: >
           xcodebuild build

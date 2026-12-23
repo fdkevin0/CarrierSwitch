@@ -46,7 +46,7 @@ static id _Nullable CSInvokePrivate(id target, NSString *selName, NSError **outE
     }
 }
 
-static NSInteger CSFindDescriptorSlot(id node, NSString *serviceID, NSUInteger depth)
+NSInteger CSFindDescriptorSlot(id _Nullable node, NSString *serviceID, NSUInteger depth)
 {
     if (!node || depth > 6 || [node isKindOfClass:NSString.class] ||
         [node isKindOfClass:NSNumber.class] || [node isKindOfClass:NSData.class]) return 0;
@@ -76,7 +76,7 @@ static NSInteger CSFindDescriptorSlot(id node, NSString *serviceID, NSUInteger d
     return (children && children != node) ? CSFindDescriptorSlot(children, serviceID, depth + 1) : 0;
 }
 
-static NSInteger CSSlotFromServiceID(NSString *sid)
+NSInteger CSSlotFromServiceID(NSString *sid)
 {
     if (sid.length != 16) return 0;
     static NSCharacterSet *nonHex;

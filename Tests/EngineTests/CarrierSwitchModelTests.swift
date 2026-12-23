@@ -1,183 +1,197 @@
 import Darwin
 import Foundation
-import XCTest
+import Testing
+@testable import CarrierSwitch
 
+@Suite("CarrierSwitchModel")
 @MainActor
-final class CarrierSwitchModelTests: XCTestCase {
-    private struct TestFixture {
-        let root: String
-        let links: String
-        let cmcc: String
-        let cmhk: String
-        let ctm: String
-        let nonPublic: String
-        let defaultsSuite: String
-        let defaults: UserDefaults
+struct CarrierSwitchModelTests {
+    @Test("Auto-detects data slot and preserves manual override across refreshes")
+    func autoDetectsDataSlotAndManualOverride() async throws {
+        let w = try TestWorkspace("auto-slot")
+        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        w.createSymlink(target: w.ctm, linkName: CarrierPaths.carrier2)
 
-        init(_ name: String) throws {
-            let fm = FileManager.default
-            let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("CarrierSwitchModelTests-\(name)-\(UUID().uuidString)")
-            try fm.createDirectory(atPath: tmp, withIntermediateDirectories: true)
-            var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-            root = realpath(tmp, &buf).map { String(cString: $0) } ?? tmp
-            links = (root as NSString).appendingPathComponent("BundleLinks")
-            cmcc = (root as NSString).appendingPathComponent("CMCC_cn.bundle")
-            cmhk = (root as NSString).appendingPathComponent("CMCC_hk.bundle")
-            ctm = (root as NSString).appendingPathComponent("CTM_mo.bundle")
-            nonPublic = (root as NSString).appendingPathComponent("NonPublicNetwork.bundle")
-            for dir in [links, cmcc, cmhk, ctm, nonPublic] {
-                try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-                chmod(dir, 0o755)
-            }
-            defaultsSuite = "com.aaron.carrierswitch.tests.\(UUID().uuidString)"
-            defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsSuite))
-        }
-
-        var targetRoots: [CarrierTarget: [String]] {
-            [.cmcc: [cmcc], .cmhk: [cmhk], .ctm: [ctm], .nonPublic: [nonPublic]]
-        }
-
-        func linkPath(_ name: String) -> String { (links as NSString).appendingPathComponent(name) }
-
-        @MainActor
-        func makeModel(detectedSlot: Int = 1) -> CarrierSwitchModel {
-            CarrierSwitchModel(directory: links,
-                               targetRoots: targetRoots,
-                               defaults: defaults,
-                               persistPreferences: true,
-                               detectDataSlot: { DataSlotDetection(slot: detectedSlot, source: "unit-test", detail: "slot-\(detectedSlot)") },
-                               deviceDescription: { "macOS-Test" },
-                               dataServiceIdentifier: { "test-slot" })
-        }
-
-        func cleanup() {
-            chmod(links, 0o755)
-            try? FileManager.default.removeItem(atPath: root)
-            defaults.removePersistentDomain(forName: defaultsSuite)
-        }
-    }
-
-    func testAutoDetectsDataSlotAndManualOverride() async throws {
-        let f = try TestFixture("auto-slot"); defer { f.cleanup() }
-        XCTAssertEqual(symlink(f.cmhk, f.linkPath(CarrierPaths.carrier1)), 0)
-        XCTAssertEqual(symlink(f.ctm, f.linkPath(CarrierPaths.carrier2)), 0)
-
-        let model = f.makeModel(detectedSlot: 2)
+        let model = w.makeModel(detectedSlot: .two)
         await model.refreshNow()
 
-        XCTAssertEqual(model.autoDetectedSlot, .two)
-        XCTAssertEqual(model.selectedSlot, .two)
-        XCTAssertEqual(model.currentDescriptor.shortName, "CTM")
+        #expect(model.autoDetectedSlot == .two)
+        #expect(model.selectedSlot == .two)
+        #expect(model.currentTarget == .ctm)
+        #expect(model.currentDescriptor.shortName == "CTM")
 
         model.selectSlot(.one)
-        XCTAssertEqual(model.selectedSlot, .one)
-        XCTAssertEqual(model.currentDescriptor.shortName, "CMHK")
+        #expect(model.selectedSlot == .one)
+        #expect(model.currentTarget == .cmhk)
 
-        // Subsequent refreshes respect manual slot override.
         await model.refreshNow()
-        XCTAssertEqual(model.selectedSlot, .one)
+        #expect(model.selectedSlot == .one)
     }
 
-    func testLockToggleGatesSwitchAndUpdatesPermissions() async throws {
-        let f = try TestFixture("lock-toggle"); defer { f.cleanup() }
-        XCTAssertEqual(symlink(f.cmhk, f.linkPath(CarrierPaths.carrier1)), 0)
-        XCTAssertEqual(symlink(f.ctm, f.linkPath(CarrierPaths.carrier2)), 0)
+    @Test("Directory lock toggles permissions and switching while locked auto-unlocks and re-locks")
+    func lockToggleAndAutoUnlockSwitch() async throws {
+        let w = try TestWorkspace("lock-toggle")
+        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        w.createSymlink(target: w.ctm, linkName: CarrierPaths.carrier2)
 
-        let model = f.makeModel(detectedSlot: 1)
+        let model = w.makeModel(detectedSlot: .one)
         await model.refreshNow()
-        model.selectTarget(.cmcc)
 
-        XCTAssertFalse(model.isDirectoryLocked)
-        XCTAssertTrue(model.canSwitch)
+        #expect(!model.isDirectoryLocked)
+        #expect(model.canSwitch(to: .cmcc))
+        #expect(!model.canSwitch(to: .cmhk))
 
         await model.setBundleLinksLockedNow(true)
-        XCTAssertTrue(model.isDirectoryLocked)
-        XCTAssertEqual(model.status?.directoryModeString, "0555")
-        XCTAssertFalse(model.canSwitch)
+        #expect(model.isDirectoryLocked)
+        #expect(model.status?.directoryModeString == DirectoryMode.format(DirectoryMode.locked))
+        #expect(model.canSwitch(to: .cmcc))
+
+        model.setLockAfterSwitch(false)
+        await model.performSwitchNow(to: .cmcc)
+        #expect(model.alert == nil)
+        #expect(model.currentTarget == .cmcc)
+        #expect(model.isDirectoryLocked)
+        #expect(model.status?.directoryModeString == DirectoryMode.format(DirectoryMode.locked))
 
         await model.setBundleLinksLockedNow(false)
-        XCTAssertFalse(model.isDirectoryLocked)
-        XCTAssertEqual(model.status?.directoryModeString, "0755")
-        XCTAssertTrue(model.canSwitch)
+        #expect(!model.isDirectoryLocked)
+        #expect(model.status?.directoryModeString == DirectoryMode.format(DirectoryMode.writable))
     }
 
-    func testSwitchSavesBackupLocksDirectoryAndRestoresOriginalMode() async throws {
-        let f = try TestFixture("switch-restore"); defer { f.cleanup() }
-        XCTAssertEqual(symlink(f.cmhk, f.linkPath(CarrierPaths.carrier1)), 0)
-        XCTAssertEqual(symlink(f.ctm, f.linkPath(CarrierPaths.carrier2)), 0)
+    @Test("Switch saves backup, locks directory, and restore reverts original mode")
+    func switchSavesBackupAndRestoresOriginalMode() async throws {
+        let w = try TestWorkspace("switch-restore")
+        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        w.createSymlink(target: w.ctm, linkName: CarrierPaths.carrier2)
 
-        let model = f.makeModel(detectedSlot: 1)
+        let model = w.makeModel(detectedSlot: .one)
         await model.refreshNow()
-        model.selectTarget(.cmcc)
         model.setLockAfterSwitch(true)
 
-        await model.performSwitchNow()
+        await model.performSwitchNow(to: .cmcc)
 
-        XCTAssertNil(model.alert)
-        XCTAssertEqual(model.operationSummary?.kind, .switched)
-        XCTAssertEqual(model.currentDescriptor.shortName, "CMCC")
-        XCTAssertTrue(model.isCurrentTargetSelected)
-        XCTAssertTrue(model.isDirectoryLocked)
-        XCTAssertEqual(model.status?.directoryModeString, "0555")
-        XCTAssertFalse(model.canSwitch)
+        #expect(model.alert == nil)
+        #expect(model.operationSummary?.kind == .switched)
+        #expect(model.currentTarget == .cmcc)
+        #expect(model.isDirectoryLocked)
+        #expect(model.status?.directoryModeString == DirectoryMode.format(DirectoryMode.locked))
+        #expect(!model.canSwitch(to: .cmcc))
 
-        let backup = try XCTUnwrap(model.activeBackup)
-        XCTAssertEqual(backup.target, f.cmhk)
+        let backup = try #require(model.activeBackup)
+        #expect(backup.target == w.cmhk)
+        #expect(model.restoreDirectoryMode(for: backup) == DirectoryMode.writable)
 
         await model.restoreBackupNow(named: backup.name)
 
-        XCTAssertNil(model.alert)
-        XCTAssertEqual(model.operationSummary?.kind, .restored)
-        XCTAssertEqual(model.currentDescriptor.shortName, "CMHK")
-        XCTAssertFalse(model.isDirectoryLocked)
-        XCTAssertEqual(model.status?.directoryModeString, "0755")
+        #expect(model.alert == nil)
+        #expect(model.operationSummary?.kind == .restored)
+        #expect(model.currentTarget == .cmhk)
+        #expect(!model.isDirectoryLocked)
+        #expect(model.status?.directoryModeString == DirectoryMode.format(DirectoryMode.writable))
     }
 
-    func testDeleteAndPruneOldAutomaticBackupsPreservesManualBackup() async throws {
-        let f = try TestFixture("backups-prune"); defer { f.cleanup() }
+    @Test("Delete and prune old automatic backups preserves manual backup")
+    func deleteAndPruneOldAutomaticBackups() async throws {
+        let w = try TestWorkspace("backups-prune")
         let newest = "Carrier1Bundle.bundle.carrierswitch-20261219-162350-6D5431.bak"
         let older = "Carrier1Bundle.bundle.carrierswitch-20261210-092000-A1B2C3.bak"
         let manual = "Carrier1Bundle.bundle.bak"
-        XCTAssertEqual(symlink(f.cmcc, f.linkPath(CarrierPaths.carrier1)), 0)
-        XCTAssertEqual(symlink(f.cmhk, f.linkPath(newest)), 0)
-        XCTAssertEqual(symlink(f.ctm, f.linkPath(older)), 0)
-        XCTAssertEqual(symlink(f.nonPublic, f.linkPath(manual)), 0)
+        w.createSymlink(target: w.cmcc, linkName: CarrierPaths.carrier1)
+        w.createSymlink(target: w.cmhk, linkName: newest)
+        w.createSymlink(target: w.ctm, linkName: older)
+        w.createSymlink(target: w.nonPublic, linkName: manual)
 
-        let model = CarrierSwitchModel(
-            directory: f.links,
-            targetRoots: f.targetRoots,
-            defaults: f.defaults,
+        let model = w.makeModel(
+            detectedSlot: .one,
             persistPreferences: false,
             initialSlot: .one,
-            initialBackupRecords: [BackupRecord(name: newest, target: f.cmhk, originalDirectoryMode: 0o755, createdAt: Date(), slot: 1)],
-            detectDataSlot: { DataSlotDetection(slot: 1, source: "unit-test", detail: "slot-1") }
+            initialBackupRecords: [
+                BackupRecord(
+                    name: newest,
+                    target: w.cmhk,
+                    originalDirectoryMode: DirectoryMode.writable,
+                    createdAt: Date(),
+                    slot: .one
+                ),
+            ]
         )
         await model.refreshNow()
 
-        XCTAssertEqual(model.backups.count, 3)
-        XCTAssertEqual(model.oldAutomaticBackups.map(\.name), [older])
+        #expect(model.backups.count == 3)
+        #expect(model.oldAutomaticBackups.map(\.name) == [older])
 
         let pruneAlert = await model.deleteBackups(named: model.oldAutomaticBackups.map(\.name))
-        XCTAssertNil(pruneAlert)
-        XCTAssertEqual(model.backups.count, 2)
-        XCTAssertTrue(model.oldAutomaticBackups.isEmpty)
-        XCTAssertTrue(model.backups.contains { $0.name == manual && !$0.automatic })
+        #expect(pruneAlert == nil)
+        #expect(model.backups.count == 2)
+        #expect(model.oldAutomaticBackups.isEmpty)
+        #expect(model.backups.contains { $0.name == manual && !$0.automatic })
 
         let deleteManualAlert = await model.deleteBackups(named: [manual])
-        XCTAssertNil(deleteManualAlert)
-        XCTAssertEqual(model.backups.map(\.name), [newest])
+        #expect(deleteManualAlert == nil)
+        #expect(model.backups.map(\.name) == [newest])
     }
 
-    func testUnreadableDirectoryReportsNeedsAccess() async throws {
-        let f = try TestFixture("needs-access"); defer { f.cleanup() }
-        chmod(f.links, 0o000)
+    @Test("Unreadable directory reports access unavailable")
+    func unreadableDirectoryReportsNeedsAccess() async throws {
+        let w = try TestWorkspace("needs-access")
+        chmod(w.links, 0o000)
 
-        let model = f.makeModel(detectedSlot: 0)
+        let model = w.makeModel(detectedSlot: nil)
         await model.refreshNow()
 
-        XCTAssertEqual(model.status?.accessReady, false)
-        XCTAssertFalse(model.canSwitch)
-        XCTAssertNil(model.autoDetectedSlot)
-        XCTAssertNotNil(model.statusAccessErrorText)
+        #expect(model.status?.accessReady == false)
+        #expect(!model.canSwitch(to: .nonPublic))
+        #expect(model.autoDetectedSlot == nil)
+        #expect(model.statusAccessErrorText != nil)
+    }
+
+    @Test("CarrierTarget path matching derives from single source of truth")
+    func carrierTargetFromPathCoversAllSpecs() {
+        #expect(CarrierTarget.from(path: CarrierPaths.cmcc) == .cmcc)
+        #expect(CarrierTarget.from(path: CarrierPaths.cmccNamed) == .cmcc)
+        #expect(CarrierTarget.from(path: CarrierPaths.cmhk + "/") == .cmhk)
+        #expect(CarrierTarget.from(path: CarrierPaths.cmhkNamed) == .cmhk)
+        #expect(CarrierTarget.from(path: CarrierPaths.ctm) == .ctm)
+        #expect(CarrierTarget.from(path: CarrierPaths.ctmNamed) == .ctm)
+        #expect(CarrierTarget.from(path: CarrierPaths.nonPublic) == .nonPublic)
+        #expect(CarrierTarget.from(path: "/custom/Unknown.bundle") == nil)
+    }
+
+    @Test("Persisted v2 BackupRecord integer slot JSON decodes into CarrierSlot")
+    func backupRecordCodableBackwardCompatibility() throws {
+        let json = """
+        {"name":"Carrier1Bundle.bundle.bak","target":"/System/Library/Carrier Bundles/iPhone/45412","originalDirectoryMode":493,"createdAt":1000,"slot":1}
+        """
+        let record = try JSONDecoder().decode(BackupRecord.self, from: Data(json.utf8))
+        #expect(record.slot == .one)
+        #expect(record.originalDirectoryMode == DirectoryMode.writable)
+    }
+
+    @Test("Diagnostics report includes rows, redacts UUIDs, and masks service identifier")
+    func diagnosticsOutputAndRedaction() async throws {
+        let w = try TestWorkspace("diagnostics")
+        w.createSymlink(target: w.cmhk, linkName: CarrierPaths.carrier1)
+        w.createSymlink(target: w.ctm, linkName: CarrierPaths.carrier2)
+
+        let rawServiceID = "0000000100000002"
+        let model = CarrierSwitchModel(
+            directory: w.links,
+            targetRoots: w.targetRoots,
+            defaults: w.defaults,
+            persistPreferences: false,
+            detectDataSlot: { DataSlotDetection(slot: .one, source: "unit-test", detail: "slot-1") },
+            deviceDescription: { "Test-Device" },
+            dataServiceIdentifier: { rawServiceID }
+        )
+        await model.refreshNow()
+
+        #expect(model.diagnosticRows.contains { $0.tone == .positive })
+        let report = await model.loadDiagnosticsText()
+        #expect(report.contains("CarrierSwitch Diagnostics"))
+        #expect(report.contains("CMHK (45412)"))
+        #expect(!report.contains(rawServiceID))
+        #expect(report.contains("dataServiceIdentifier: ••••0002"))
+        #expect(CarrierSwitchModel.redactDiagnostics("/var/containers/AppGroup/12345678-ABCD-4EF0-9012-3456789ABCDE/Library")
+            == "/var/containers/AppGroup/<redacted-uuid>/Library")
     }
 }

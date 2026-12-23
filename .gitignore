@@ -6,3 +6,4 @@ xcuserdata/
 project.xcworkspace/
 *.xcuserstate
 .DS_Store
+Config/Signing.local.xcconfig

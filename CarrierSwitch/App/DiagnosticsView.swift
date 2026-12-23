@@ -1,27 +1,26 @@
 import SwiftUI
-import UIKit
-import UniformTypeIdentifiers
-import WQAccess
 
 struct DiagnosticsView: View {
-    @EnvironmentObject private var model: CarrierSwitchModel
-    @State private var copied = false
+    @Environment(CarrierSwitchModel.self) private var model
     @State private var logTail = ""
+    @State private var exportText = ""
     @State private var showFolderPicker = false
 
     var body: some View {
         Form {
-            Section("Environment") {
+            Section(.environment) {
                 if model.status == nil {
-                    LabeledContent("File Access") {
+                    LabeledContent {
                         ProgressView()
+                    } label: {
+                        Text(.fileAccess)
                     }
                 }
                 ForEach(model.diagnosticRows) { row in
                     LabeledContent(row.title) {
                         Text(row.value)
                             .font(row.monospaced ? .caption.monospaced() : nil)
-                            .foregroundStyle(row.tint ?? .secondary)
+                            .foregroundStyle(color(for: row.tone))
                             .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
                     }
@@ -36,10 +35,12 @@ struct DiagnosticsView: View {
 
             Section {
                 Button {
-                    model.refresh()
-                    logTail = String(wq_log_text().suffix(6500))
+                    Task {
+                        await model.refreshNow()
+                        await reloadDiagnostics()
+                    }
                 } label: {
-                    Label(model.isRefreshing ? "Checking…" : "Retry", systemImage: "arrow.clockwise")
+                    Label(model.isRefreshing ? .checking : .retry, systemImage: "arrow.clockwise")
                 }
                 .disabled(model.isRefreshing)
 
@@ -47,48 +48,70 @@ struct DiagnosticsView: View {
                     Button {
                         showFolderPicker = true
                     } label: {
-                        Label("Choose Folder…", systemImage: "folder")
+                        Label(.chooseFolder, systemImage: "folder")
                     }
                 }
+
+                Button {
+                    Task {
+                        if let problem = await model.resetAccessCache() {
+                            model.alert = problem
+                        }
+                        await reloadDiagnostics()
+                    }
+                } label: {
+                    Label(.resetAccessCache, systemImage: "arrow.counterclockwise")
+                }
+                .disabled(model.isWorking || model.isRefreshing)
+                .accessibilityIdentifier(AccessibilityID.resetAccessCacheButton)
             } header: {
-                Text("Actions")
+                Text(.actions)
             } footer: {
-                Text("Standard builds try worse_query first (requires App Group) and fall back to hotd0g. TrollStore builds run without sandbox.")
+                Text(.standardBuildsTryWorseQueryFirstRequiresAppGroupAndFallBackToHotd0GTrollStoreBuildsRunWithoutSandbox)
             }
 
             Section {
-                Text(logTail.isEmpty ? String(localized: "No logs recorded.") : logTail)
+                Text(logTail.isEmpty ? String(localized: .noLogsRecorded) : logTail)
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             } header: {
-                Text("Access Log")
+                Text(.accessLog)
             } footer: {
-                Text("Diagnostics are generated locally and never uploaded.")
+                Text(.diagnosticsStayOnDeviceExportedReportsAutomaticallyRedactContainerUuidsAndServiceIdentifiers)
             }
         }
-        .navigationTitle("Diagnostics")
+        .navigationTitle(.diagnostics)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(copied ? "Copied" : "Copy") {
-                    Task {
-                        UIPasteboard.general.string = await model.loadDiagnosticsText()
-                        copied = true
-                    }
+                ShareLink(
+                    item: exportText,
+                    subject: Text(.carrierSwitchDiagnostics)
+                ) {
+                    Label(.share, systemImage: "square.and.arrow.up")
                 }
+                .disabled(exportText.isEmpty)
+                .accessibilityIdentifier(AccessibilityID.shareDiagnosticsButton)
             }
         }
-        .onAppear { logTail = String(wq_log_text().suffix(6500)) }
-        .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first { model.setCarrierFolder(url) }
-            case .failure(let error) where (error as NSError).code != NSUserCancelledError:
-                model.alert = ModelAlert(title: String(localized: "Unable to Open Folder Picker"),
-                                         message: error.localizedDescription)
-            default: break
-            }
+        .task {
+            await reloadDiagnostics()
+        }
+        .carrierFolderImporter(isPresented: $showFolderPicker, model: model)
+    }
+
+    private func reloadDiagnostics() async {
+        logTail = model.accessLogTail()
+        exportText = await model.loadDiagnosticsText()
+    }
+
+    private func color(for tone: DiagnosticRow.Tone) -> Color {
+        switch tone {
+        case .neutral: .secondary
+        case .positive: .green
+        case .warning: .orange
+        case .muted: .secondary
         }
     }
 }

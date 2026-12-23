@@ -1,201 +1,305 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ContentView: View {
-    @EnvironmentObject private var model: CarrierSwitchModel
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var showSwitchConfirmation = false
-    @State private var showFolderPicker = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                statusSection
-                if let status = model.status, !status.accessReady { accessSection }
-                targetSection
-                permissionsSection
-                BackupSectionView()
-                disclaimerSection
-            }
-            .navigationTitle("CarrierSwitch")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        DiagnosticsView()
-                    } label: {
-                        Label("Diagnostics", systemImage: "info.circle")
-                    }
-                    .accessibilityIdentifier("diagnostics-button")
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    Divider()
-                    Button { showSwitchConfirmation = true } label: {
-                        HStack {
-                            if model.isWorking { ProgressView() }
-                            Text(model.switchButtonTitle)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!model.canSwitch)
-                    .accessibilityIdentifier("switch-button")
-                    .padding()
-                }
-                .background(.bar)
-                .alert("Switch Carrier Bundle?", isPresented: $showSwitchConfirmation) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Switch") { model.performSwitch() }
-                } message: {
-                    Text(model.switchConfirmationMessage)
-                }
-            }
-        }
-        .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+extension View {
+    func carrierFolderImporter(isPresented: Binding<Bool>, model: CarrierSwitchModel) -> some View {
+        fileImporter(
+            isPresented: isPresented,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
             switch result {
             case .success(let urls):
                 if let url = urls.first { model.setCarrierFolder(url) }
             case .failure(let error) where (error as NSError).code != NSUserCancelledError:
-                model.alert = ModelAlert(title: String(localized: "Unable to Open Folder Picker"),
-                                         message: error.localizedDescription)
-            default: break
+                model.alert = ModelAlert(
+                    title: String(localized: .unableToOpenFolderPicker),
+                    message: error.localizedDescription
+                )
+            default:
+                break
             }
         }
-        .alert(model.alert?.title ?? "",
-               isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }),
-               presenting: model.alert) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { Text($0.message) }
-        .sheet(item: $model.operationSummary) { OperationSummaryView(summary: $0) }
+    }
+}
+
+struct ContentView: View {
+    @Environment(CarrierSwitchModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pendingSwitchTarget: CarrierTarget?
+    @State private var showFolderPicker = false
+
+    var body: some View {
+        @Bindable var bindableModel = model
+
+        NavigationStack {
+            content
+                .navigationTitle(Text(verbatim: "CarrierSwitch"))
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink {
+                            DiagnosticsView()
+                        } label: {
+                            Label(.diagnostics, systemImage: "info.circle")
+                        }
+                        .accessibilityIdentifier(AccessibilityID.diagnosticsButton)
+                    }
+                }
+        }
+        .carrierFolderImporter(isPresented: $showFolderPicker, model: model)
+        .alert(
+            .switchCarrierBundle,
+            isPresented: Binding(
+                get: { pendingSwitchTarget != nil },
+                set: { if !$0 { pendingSwitchTarget = nil } }
+            ),
+            presenting: pendingSwitchTarget
+        ) { target in
+            Button(.cancel, role: .cancel) {}
+            Button(.switch) { model.performSwitch(to: target) }
+        } message: { target in
+            Text(model.switchConfirmationMessage(for: target))
+        }
+        .alert(
+            model.alert?.title ?? "",
+            isPresented: Binding(
+                get: { model.alert != nil },
+                set: { if !$0 { model.alert = nil } }
+            ),
+            presenting: model.alert
+        ) { _ in
+            Button(.ok, role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
+        }
+        .sheet(item: $bindableModel.operationSummary) { summary in
+            OperationSummaryView(summary: summary)
+        }
+        .sensoryFeedback(trigger: model.feedbackEvent) { _, event in
+            switch event {
+            case .success: .success
+            case .error: .error
+            case .selection: .selection
+            case nil: nil
+            }
+        }
         .onAppear { model.start() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { model.refresh() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.refresh() }
+        }
     }
 
-    private var statusSection: some View {
+    @ViewBuilder
+    private var content: some View {
+        if let status = model.status {
+            if status.accessReady {
+                readyForm(status: status)
+            } else {
+                accessUnavailableView(status: status)
+            }
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func accessUnavailableView(status: WorkspaceStatus) -> some View {
+        ContentUnavailableView {
+            Label(
+                model.accessBannerTitle,
+                systemImage: status.directoryExists ? "folder.badge.questionmark" : "simcard"
+            )
+        } description: {
+            VStack(spacing: 8) {
+                Text(model.accessBannerMessage)
+                if let error = model.statusAccessErrorText {
+                    Text(error)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } actions: {
+            if status.directoryExists {
+                Button {
+                    showFolderPicker = true
+                } label: {
+                    Label(.chooseFolder, systemImage: "folder")
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(AccessibilityID.chooseFolderButton)
+            }
+
+            Button {
+                model.refresh()
+            } label: {
+                Label(model.isRefreshing ? .checking : .retry, systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.isRefreshing)
+            .accessibilityIdentifier(AccessibilityID.retryAccessButton)
+        }
+    }
+
+    private func readyForm(status: WorkspaceStatus) -> some View {
+        Form {
+            slotScopeSection
+            carrierBundleSection(status: status)
+            protectionSection(status: status)
+            backupsSection
+        }
+        .refreshable {
+            await model.refreshNow()
+        }
+    }
+
+    private var slotScopeSection: some View {
         Section {
-            Picker("SIM", selection: Binding(get: { model.selectedSlot }, set: { model.selectSlot($0) })) {
+            Picker(
+                .sim,
+                selection: Binding(get: { model.selectedSlot }, set: { model.selectSlot($0) })
+            ) {
                 ForEach(CarrierSlot.allCases) { slot in
                     Text(slot.title).tag(slot)
                 }
             }
             .pickerStyle(.segmented)
             .disabled(model.isWorking)
-            .accessibilityIdentifier("slot-picker")
-
-            if let status = model.status {
-                let healthy = status.accessReady && status.linkKind == .symbolicLink
-                LabeledContent("Current") {
-                    Text(model.currentDescriptor.summary)
-                        .foregroundStyle(healthy ? Color.primary : Color.orange)
-                }
-                LabeledContent("Symlink") {
-                    Text(status.linkName)
-                        .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("symlink-row")
-                LabeledContent("Directory") {
-                    if !status.accessReady {
-                        Text("Unavailable")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text(status.directoryLocked
-                             ? String(localized: "Locked (\(status.directoryModeString))")
-                             : String(localized: "Writable (\(status.directoryModeString))"))
-                            .foregroundStyle(status.directoryLocked ? Color.orange : Color.secondary)
-                    }
-                }
-            } else {
-                LabeledContent("Current") {
-                    ProgressView()
-                }
-            }
+            .accessibilityIdentifier(AccessibilityID.slotPicker)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
         } footer: {
             HStack {
                 Text(model.autoDetectionMessage)
-                    .accessibilityIdentifier("auto-detection-message")
+                    .accessibilityIdentifier(AccessibilityID.autoDetectionMessage)
                 if let detected = model.autoDetectedSlot, detected != model.selectedSlot {
                     Spacer()
-                    Button("Use Data SIM") { model.selectSlot(detected) }
+                    Button(.useDataSim) { model.selectSlot(detected) }
                         .font(.footnote)
-                        .accessibilityIdentifier("use-data-slot")
+                        .accessibilityIdentifier(AccessibilityID.useDataSlotButton)
                 }
             }
         }
     }
 
-    private var accessSection: some View {
+    private func carrierBundleSection(status: WorkspaceStatus) -> some View {
         Section {
-            Label(model.accessBannerTitle, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-
-            Button { showFolderPicker = true } label: {
-                Label("Choose Folder…", systemImage: "folder")
-            }
-
-            Button { model.refresh() } label: {
-                Label(model.isRefreshing ? "Checking…" : "Retry", systemImage: "arrow.clockwise")
-            }
-            .disabled(model.isRefreshing)
-        } footer: {
-            VStack(alignment: .leading) {
-                Text(model.accessBannerMessage)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let error = model.statusAccessErrorText {
-                    Text(error)
-                        .font(.caption.monospaced())
-                        .fixedSize(horizontal: false, vertical: true)
+            if !model.isLinkHealthy {
+                Label {
+                    Text(CarrierSwitchModel.linkKindText(status.linkKind))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
                 }
-            }
-        }
-    }
-
-    private var targetSection: some View {
-        Section {
-            Picker("Target Bundle", selection: Binding(get: { model.selectedTarget }, set: { model.selectTarget($0) })) {
-                ForEach(CarrierTarget.allCases) { target in
+            } else if model.currentTarget == nil, model.currentDescriptor.isKnown {
+                HStack {
                     VStack(alignment: .leading) {
-                        Text(target.spec.title)
-                        Text(verbatim: "\(target.spec.code) · \(target.spec.subtitle)")
-                            .font(.caption)
+                        Text(model.currentDescriptor.fullName)
+                        Text(model.currentDescriptor.code)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    .tag(target)
+                    Spacer()
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
+
+            ForEach(CarrierTarget.allCases) { target in
+                targetRow(target)
+            }
         } header: {
-            Text("Target Bundle")
+            Text(.carrierBundle)
         } footer: {
-            Text("Prefer NonPublicNetwork on Qualcomm modems.")
+            Text(.restartIPhoneToApplyChanges)
         }
     }
 
-    private var permissionsSection: some View {
-        let ready = model.status?.accessReady ?? false
-        return Section {
-            Toggle("Writable", isOn: Binding(get: { !model.isDirectoryLocked }, set: { model.setBundleLinksLocked(!$0) }))
-                .disabled(!ready || model.isWorking || model.isRefreshing)
-                .accessibilityIdentifier("bundlelinks-writable-toggle")
+    private func targetRow(_ target: CarrierTarget) -> some View {
+        let isActive = model.currentTarget == target
+        let isSwitching = model.switchingTarget == target
 
-            Toggle("Lock After Switch", isOn: Binding(get: { model.lockAfterSwitch }, set: { model.setLockAfterSwitch($0) }))
-                .disabled(model.isWorking)
-                .accessibilityIdentifier("lock-after-switch-toggle")
-        } header: {
-            Text("BundleLinks Directory")
-        } footer: {
-            Text("Locking sets permissions to 0555. If unlocking fails later, restore 0755 in a file manager.")
+        return Button {
+            if model.canSwitch(to: target) {
+                pendingSwitchTarget = target
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(target.spec.title)
+                        .foregroundStyle(.primary)
+                    Text(verbatim: "\(target.spec.code) · \(target.spec.subtitle)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isSwitching {
+                    ProgressView()
+                } else if isActive {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!isActive && !model.canSwitch(to: target))
+        .accessibilityIdentifier(AccessibilityID.targetRow(target.rawValue))
+        .accessibilityValue(isActive ? "active" : "")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
-    private var disclaimerSection: some View {
+    private func protectionSection(status: WorkspaceStatus) -> some View {
         Section {
-            EmptyView()
+            Toggle(isOn: Binding(
+                get: { model.isDirectoryLocked },
+                set: { model.setBundleLinksLocked($0) }
+            )) {
+                VStack(alignment: .leading) {
+                    Text(.lockDirectory)
+                    Text(status.directoryModeString)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(status.directoryLocked ? Color.orange : Color.secondary)
+                        .accessibilityIdentifier(AccessibilityID.directoryModeLabel)
+                }
+            }
+            .disabled(model.isWorking || model.isRefreshing)
+            .accessibilityIdentifier(AccessibilityID.lockDirectoryToggle)
+
+            Toggle(
+                .lockAfterSwitch,
+                isOn: Binding(
+                    get: { model.lockAfterSwitch },
+                    set: { model.setLockAfterSwitch($0) }
+                )
+            )
+            .disabled(model.isWorking)
+            .accessibilityIdentifier(AccessibilityID.lockAfterSwitchToggle)
+        } header: {
+            Text(.directoryProtection)
         } footer: {
-            Text("Modifies only the selected slot's symlink in BundleLinks. Restart iPhone to apply changes.")
+            Text(.lockingSetsPermissionsTo0555IfUnlockingFailsLaterRestore0755InAFileManager)
+        }
+    }
+
+    private var backupsSection: some View {
+        Section {
+            NavigationLink {
+                AllBackupsView()
+            } label: {
+                LabeledContent {
+                    Text("\(model.backups.count)")
+                } label: {
+                    Text(.allBackups)
+                    if let active = model.activeBackup {
+                        let summary = CarrierDescriptor.describe(active.target).summary
+                        let date = model.backupCreatedDate(for: active)
+                        Text("\(summary) · \(date.formatted(.dateTime.month().day().hour().minute()))")
+                    }
+                }
+            }
+            .accessibilityIdentifier(AccessibilityID.allBackupsLink)
         }
     }
 }

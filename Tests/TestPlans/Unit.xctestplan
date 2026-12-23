@@ -1,0 +1,27 @@
+{
+  "configurations" : [
+    {
+      "id" : "11111111-2222-4333-8444-555555555551",
+      "name" : "English",
+      "options" : {
+        "language" : "en",
+        "region" : "US"
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "testExecutionOrdering" : "random"
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:CarrierSwitch.xcodeproj",
+        "identifier" : "4D3925EB30DB179F0053C91E",
+        "name" : "CarrierSwitchTests"
+      }
+    }
+  ],
+  "version" : 1
+}

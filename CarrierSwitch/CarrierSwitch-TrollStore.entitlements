@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>application-identifier</key>
-	<string>CSWITCH000.com.aaron.carrierswitch</string>
+	<string>$(CARRIERSWITCH_TROLLSTORE_TEAM_ID).$(CARRIERSWITCH_BUNDLE_ID)</string>
 	<key>com.apple.developer.team-identifier</key>
-	<string>CSWITCH000</string>
+	<string>$(CARRIERSWITCH_TROLLSTORE_TEAM_ID)</string>
 	<key>com.apple.private.security.no-sandbox</key>
 	<true/>
 	<key>com.apple.private.security.storage.AppDataContainers</key>
