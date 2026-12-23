@@ -103,16 +103,19 @@ static BOOL gHDCarrierSearchFailed;
 static NSData *gCarrierBM;
 static NSString *gCarrierBlob;
 static NSMutableDictionary<NSString *, NSNumber *> *gHDFailedPaths;
+static NSMutableDictionary<NSString *, NSNumber *> *gHDKnownInodes;
 
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 // A short negative cache: a folder that just failed is retried after a few
 // seconds (a picker result, a cold daemon). It must not retry 200 containers
 // per scan while the signature or carrier is broken.
-static const NSTimeInterval kWQHDFailureRetry __attribute__((unused)) = 6.0;
-static const NSTimeInterval kWQHDConnectRetry __attribute__((unused)) = 5.0;
+static const NSTimeInterval kWQHDFailureRetry = 6.0;
+static const NSTimeInterval kWQHDConnectRetry = 5.0;
 // The automatic carrier search (bookmarks of several folders and one XPC
 // call) finds nothing on a device without iCloud Drive, however often it is
 // asked. The folder retry above made it run every few seconds of activity.
-static const NSTimeInterval kWQHDCarrierSearchRetry __attribute__((unused)) = 300.0;
+static const NSTimeInterval kWQHDCarrierSearchRetry = 300.0;
+#endif
 
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 static void wq_hd_set_status(NSString *status)
@@ -166,6 +169,7 @@ static void wq_hd_clear_failures(void)
     [lock unlock];
 }
 
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 #pragma mark - one connection attempt at a time
 
 // Concurrent health checks, listings and grants each used to probe the
@@ -184,7 +188,7 @@ static NSCondition *wq_hd_connect_gate(void)
     return gate;
 }
 
-static __attribute__((unused)) uint64_t wq_hd_generation(void)
+static uint64_t wq_hd_generation(void)
 {
     NSRecursiveLock *lock = wq_hd_lock();
     [lock lock];
@@ -196,7 +200,7 @@ static __attribute__((unused)) uint64_t wq_hd_generation(void)
 // `settled` says what is already known: 1 connected, 0 failed recently (no
 // new attempt yet), -1 neither. It is asked again after waiting for the
 // attempt in flight, so a waiter takes that attempt's result.
-static __attribute__((unused)) BOOL wq_hd_connect_single(int (^settled)(void), BOOL (^attempt)(void))
+static BOOL wq_hd_connect_single(int (^settled)(void), BOOL (^attempt)(void))
 {
     NSCondition *gate = wq_hd_connect_gate();
     [gate lock];
@@ -219,6 +223,7 @@ static __attribute__((unused)) BOOL wq_hd_connect_single(int (^settled)(void), B
     }
     return ok;
 }
+#endif
 
 // Takes the current connection out (called with wq_hd_lock held) and closes
 // it (called without). Device code only; no-ops on the Mac.
@@ -306,14 +311,8 @@ static NSString *const kLocalStorageProvider = @"com.apple.FileProvider.LocalSto
 
 static NSString *wq_hd_norm(NSString *path)
 {
-    // Standardize first, then add /private. On some releases
-    // -stringByStandardizingPath returns the /var/... spelling; prefixing first
-    // would then leave "/private/var/..." as "/var/..." (or vice versa), and
-    // every supported-path test would fail silently. WQAccess's wq_norm uses
-    // the same order for the same reason.
-    NSString *p = (path ?: @"").stringByStandardizingPath;
-    if ([p hasPrefix:@"/var/"]) p = [@"/private" stringByAppendingString:p];
-    return p;
+    // Standardize first, then canonicalize /var -> /private/var via the shared helper.
+    return WQCanonicalVarPath((path ?: @"").stringByStandardizingPath);
 }
 
 static BOOL wq_hd_under(NSString *path, NSString *root)
@@ -335,10 +334,11 @@ BOOL wq_hotdog_supports(NSString *path)
     return supported;
 }
 
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 // PhotosFileProvider's own tree sits four levels under Containers. Climbing
 // out with "../" reaches Containers (4), the mobile home (5), Media (5, then
 // into Media) and Library (5, then into Library).
-static __attribute__((unused)) NSString *wq_hd_photos_item(NSString *canonical)
+static NSString *wq_hd_photos_item(NSString *canonical)
 {
     if ([canonical isEqualToString:kMobileRoot]) return @"../../../../..";
     if ([canonical isEqualToString:kMediaRoot]) return @"../../../../../Media";
@@ -352,6 +352,7 @@ static __attribute__((unused)) NSString *wq_hd_photos_item(NSString *canonical)
         return [@"../../../../" stringByAppendingString:[canonical substringFromIndex:kContainersRoot.length + 1]];
     return nil;
 }
+#endif
 
 #pragma mark - bookmark blob surgery
 
@@ -391,6 +392,21 @@ static uint32_t wq_bm_key_offset(NSData *bm, NSUInteger hdr, uint32_t key)
     return UINT32_MAX;
 }
 
+// Raw bytes of the record a TOC key points at. Nil when the key is absent.
+static NSData *wq_bm_record(NSData *bm, uint32_t key)
+{
+    BOOL ok = YES;
+    uint32_t hdr = wq_bm_read32(bm, 12, &ok);
+    if (!ok) return nil;
+    uint32_t off = wq_bm_key_offset(bm, hdr, key);
+    if (off == UINT32_MAX) return nil;
+    NSUInteger base = hdr + off;
+    uint32_t len = wq_bm_read32(bm, base, &ok);
+    if (!ok || base + 8 + len > bm.length) return nil;
+    return [bm subdataWithRange:NSMakeRange(base + 8, len)];
+}
+
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 // Appends one record, 4-byte aligned, and returns its new offset (from hdr).
 static uint32_t wq_bm_append(NSMutableData *body, uint32_t type, const void *data, uint32_t len)
 {
@@ -444,42 +460,43 @@ static uint32_t wq_bm_emit(NSData *src, NSUInteger hdr, uint32_t oldOff,
     return newOff;
 }
 
-// Raw bytes of the record a TOC key points at. Nil when the key is absent.
-static NSData *wq_bm_record(NSData *bm, uint32_t key)
-{
-    BOOL ok = YES;
-    uint32_t hdr = wq_bm_read32(bm, 12, &ok);
-    if (!ok) return nil;
-    uint32_t off = wq_bm_key_offset(bm, hdr, key);
-    if (off == UINT32_MAX) return nil;
-    NSUInteger base = hdr + off;
-    uint32_t len = wq_bm_read32(bm, base, &ok);
-    if (!ok || base + 8 + len > bm.length) return nil;
-    return [bm subdataWithRange:NSMakeRange(base + 8, len)];
-}
-
-// Full rebuild replacing ONE TOC key's record wholesale (new bytes and type).
-static __attribute__((unused)) NSData *wq_bm_rebuild(NSData *src, uint32_t key, NSData *newRec, uint32_t newType)
-{
+// Shared TOC-preserving bookmark rewriter used both to replace one key's
+// record (replaceKey != UINT32_MAX) and to strip sandbox extension keys
+// (0xf080 read-write, 0xf081 read-only).
+static NSData *wq_bm_rewrite(
+    NSData *src,
+    BOOL stripExtensions,
+    uint32_t replaceKey,
+    NSData *newRec,
+    uint32_t newType
+) {
     BOOL ok = YES;
     uint32_t hdr = wq_bm_read32(src, 12, &ok);
     if (!ok || hdr < 16 || hdr > src.length) return nil;
-    uint32_t targetOff = wq_bm_key_offset(src, hdr, key);
-    if (targetOff == UINT32_MAX) return nil;   // we only replace an existing key
 
-    NSMutableArray *tocIDs = [NSMutableArray array], *tocEntries = [NSMutableArray array];
+    uint32_t targetOff = UINT32_MAX;
+    if (replaceKey != UINT32_MAX) {
+        targetOff = wq_bm_key_offset(src, hdr, replaceKey);
+        if (targetOff == UINT32_MAX) return nil;
+    }
+
+    NSMutableArray *tocIDs = [NSMutableArray array];
+    NSMutableArray *tocEntries = [NSMutableArray array];
     uint32_t tocOff = wq_bm_read32(src, hdr, &ok);
     int guard = 0;
     while (tocOff && ok && guard++ < 8) {
         NSUInteger t = hdr + tocOff;
-        uint32_t tid = wq_bm_read32(src, t + 8, &ok), next = wq_bm_read32(src, t + 12, &ok);
+        uint32_t tid = wq_bm_read32(src, t + 8, &ok);
+        uint32_t next = wq_bm_read32(src, t + 12, &ok);
         uint32_t count = wq_bm_read32(src, t + 16, &ok);
         if (!ok || count > 256) return nil;
         NSMutableArray *ents = [NSMutableArray array];
         for (uint32_t i = 0; i < count; i++) {
             NSUInteger e = t + 20 + i * 12;
-            uint32_t k = wq_bm_read32(src, e, &ok), o = wq_bm_read32(src, e + 4, &ok);
+            uint32_t k = wq_bm_read32(src, e, &ok);
+            uint32_t o = wq_bm_read32(src, e + 4, &ok);
             if (!ok) return nil;
+            if (stripExtensions && (k == 0xf080 || k == 0xf081)) continue;
             [ents addObject:@[@(k), @(o)]];
         }
         [tocIDs addObject:@(tid)];
@@ -490,7 +507,7 @@ static __attribute__((unused)) NSData *wq_bm_rebuild(NSData *src, uint32_t key, 
 
     NSMutableData *body = [NSMutableData data];
     uint32_t zero = 0;
-    [body appendBytes:&zero length:4];       // offset 0 reserved for the first-TOC pointer
+    [body appendBytes:&zero length:4];  // offset 0 reserved for the first-TOC pointer
     NSMutableDictionary *memo = [NSMutableDictionary dictionary];
     BOOL bad = NO;
     NSMutableArray *newEntries = [NSMutableArray array];
@@ -537,84 +554,24 @@ static __attribute__((unused)) NSData *wq_bm_rebuild(NSData *src, uint32_t key, 
     return out;
 }
 
+// Full rebuild replacing ONE TOC key's record wholesale (new bytes and type).
+static NSData *wq_bm_rebuild(NSData *src, uint32_t key, NSData *newRec, uint32_t newType)
+{
+    return wq_bm_rewrite(src, NO, key, newRec, newType);
+}
+
 // The same bookmark without its sandbox extensions (keys 0xf080 read-write,
-// 0xf081 read-only). On iOS 16, siriactionsd consumes the extension in every
-// bookmark it resolves and never releases it: after about 240 the kernel logs
-// "exhausted sandbox memory capacity; may be leaking extensions" and the
-// daemon refuses everything until it restarts. Our carrier (WQ Files' own
-// Documents) and the probe (our tmp) carry one; the daemon needs neither to
-// resolve a FileProvider item or to answer. Unchanged when there is none.
-static __attribute__((unused)) NSData *wq_bm_without_extensions(NSData *src)
+// 0xf081 read-only). On iOS 16+, siriactionsd leaks consumed extensions from
+// resolved bookmarks; stripping them avoids exhausting sandbox extension slots.
+static NSData *wq_bm_without_extensions(NSData *src)
 {
     BOOL ok = YES;
     uint32_t hdr = wq_bm_read32(src, 12, &ok);
     if (!ok || hdr < 16 || hdr > src.length) return src;
-    if (wq_bm_key_offset(src, hdr, 0xf080) == UINT32_MAX && wq_bm_key_offset(src, hdr, 0xf081) == UINT32_MAX) return src;
-    NSMutableArray *tocIDs = [NSMutableArray array], *tocEntries = [NSMutableArray array];
-    uint32_t tocOff = wq_bm_read32(src, hdr, &ok);
-    int guard = 0;
-    while (tocOff && ok && guard++ < 8) {
-        NSUInteger t = hdr + tocOff;
-        uint32_t tid = wq_bm_read32(src, t + 8, &ok), next = wq_bm_read32(src, t + 12, &ok);
-        uint32_t count = wq_bm_read32(src, t + 16, &ok);
-        if (!ok || count > 256) return src;
-        NSMutableArray *ents = [NSMutableArray array];
-        for (uint32_t i = 0; i < count; i++) {
-            NSUInteger e = t + 20 + i * 12;
-            uint32_t k = wq_bm_read32(src, e, &ok), o = wq_bm_read32(src, e + 4, &ok);
-            if (!ok) return src;
-            if (k == 0xf080 || k == 0xf081) continue;
-            [ents addObject:@[@(k), @(o)]];
-        }
-        [tocIDs addObject:@(tid)];
-        [tocEntries addObject:ents];
-        tocOff = next;
+    if (wq_bm_key_offset(src, hdr, 0xf080) == UINT32_MAX && wq_bm_key_offset(src, hdr, 0xf081) == UINT32_MAX) {
+        return src;
     }
-    if (!tocIDs.count) return src;
-    NSMutableData *body = [NSMutableData data];
-    uint32_t zero = 0;
-    [body appendBytes:&zero length:4];
-    NSMutableDictionary *memo = [NSMutableDictionary dictionary];
-    BOOL bad = NO;
-    NSMutableArray *newEntries = [NSMutableArray array];
-    for (NSArray *ents in tocEntries) {
-        NSMutableArray *ne = [NSMutableArray array];
-        for (NSArray *kv in ents) {
-            uint32_t n = wq_bm_emit(src, hdr, [kv[1] unsignedIntValue], body, memo, UINT32_MAX, nil, 0, &bad);
-            if (bad) return src;
-            [ne addObject:@[kv[0], @(n)]];
-        }
-        [newEntries addObject:ne];
-    }
-    NSMutableArray *tocOffsets = [NSMutableArray array];
-    for (NSUInteger i = 0; i < newEntries.count; i++) {
-        while (body.length % 4) { uint8_t z = 0; [body appendBytes:&z length:1]; }
-        [tocOffsets addObject:@(body.length)];
-        NSArray *ne = newEntries[i];
-        uint32_t count = (uint32_t)ne.count, size = 20 + count * 12 - 8;
-        uint32_t magic = 0xfffffffe, tid = [tocIDs[i] unsignedIntValue], next = 0, v;
-        v = OSSwapHostToLittleInt32(size);  [body appendBytes:&v length:4];
-        v = OSSwapHostToLittleInt32(magic); [body appendBytes:&v length:4];
-        v = OSSwapHostToLittleInt32(tid);   [body appendBytes:&v length:4];
-        v = OSSwapHostToLittleInt32(next);  [body appendBytes:&v length:4];
-        v = OSSwapHostToLittleInt32(count); [body appendBytes:&v length:4];
-        for (NSArray *kv in ne) {
-            v = OSSwapHostToLittleInt32([kv[0] unsignedIntValue]); [body appendBytes:&v length:4];
-            v = OSSwapHostToLittleInt32([kv[1] unsignedIntValue]); [body appendBytes:&v length:4];
-            v = 0; [body appendBytes:&v length:4];
-        }
-    }
-    for (NSUInteger i = 0; i + 1 < tocOffsets.count; i++) {
-        uint32_t nextOff = OSSwapHostToLittleInt32([tocOffsets[i + 1] unsignedIntValue]);
-        [body replaceBytesInRange:NSMakeRange([tocOffsets[i] unsignedIntValue] + 12, 4) withBytes:&nextOff length:4];
-    }
-    uint32_t firstTOC = OSSwapHostToLittleInt32([tocOffsets[0] unsignedIntValue]);
-    [body replaceBytesInRange:NSMakeRange(0, 4) withBytes:&firstTOC length:4];
-    NSMutableData *out = [NSMutableData dataWithBytes:src.bytes length:hdr];
-    [out appendData:body];
-    uint32_t total = OSSwapHostToLittleInt32((uint32_t)out.length);
-    [out replaceBytesInRange:NSMakeRange(4, 4) withBytes:&total length:4];
-    return out;
+    return wq_bm_rewrite(src, YES, UINT32_MAX, nil, 0) ?: src;
 }
 
 // What the daemon is sent: folder requests without extensions
@@ -623,7 +580,7 @@ static __attribute__((unused)) NSData *wq_bm_without_extensions(NSData *src)
 // keeps its own on every version: on 17.3.1 siriactionsd reads through it
 // and refuses without ("deny(1) file-read-data .../tmp", EPERM), and an
 // EPERM here must only ever mean a stuck service. One per launch.
-static __attribute__((unused)) NSData *wq_hd_outgoing_bookmark(NSData *bm, BOOL probe)
+static NSData *wq_hd_outgoing_bookmark(NSData *bm, BOOL probe)
 {
     if (probe) return bm;
     NSData *stripped = wq_bm_without_extensions(bm);
@@ -632,6 +589,7 @@ static __attribute__((unused)) NSData *wq_hd_outgoing_bookmark(NSData *bm, BOOL 
         dispatch_once(&logged, ^{ wq_log(@"hotdog: sending bookmarks without their sandbox extension (%lu -> %lu bytes), so siriactionsd has none to leak", (unsigned long)bm.length, (unsigned long)stripped.length); });
     return stripped;
 }
+#endif
 
 #pragma mark - the carrier bookmark
 
@@ -782,13 +740,13 @@ static BOOL wq_hd_file_provider_storage_carrier(NSData **outBM, NSString **outBl
 // bookmarked. Every step is logged, so one device run shows what exists.
 static BOOL wq_hd_find_automatic_carrier(NSData **outBM, NSString **outBlob)
 {
-    // WQ Files' own Documents folder is shared in Files (On My iPhone →
-    // WQ Files: UIFileSharingEnabled), so it may belong to the LocalStorage
+    // CarrierSwitch's own Documents folder is shared in Files (On My iPhone →
+    // CarrierSwitch: UIFileSharingEnabled), so it may belong to the LocalStorage
     // domain and its bookmark carry a FileProvider identifier. Needs no
     // access to anything else; logged either way.
     NSString *ownDocs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     if (ownDocs.length && wq_hd_carrier_from(ownDocs, outBM, outBlob)) {
-        wq_log(@"hotdog: carrier is WQ Files' own Documents folder");
+        wq_log(@"hotdog: carrier is CarrierSwitch's own Documents folder");
         return YES;
     }
 
@@ -956,6 +914,8 @@ void wq_hotdog_reset(void)
     gHDCarrierSearched = NO;
     gHDCarrierSearchFailed = NO;
     [gHDFailedPaths removeAllObjects];
+    [gHDKnownInodes removeAllObjects];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kWQHotdogCarrierPref];
     gHDStatus = @"reset; not probed yet";
     // A probe running now must not publish into the reset state, and the
     // live connection is closed rather than left to linger.
@@ -1442,8 +1402,6 @@ static int64_t wq_hd_resolve_item(NSString *provider, NSString *domain, NSString
     if (outPath) *outPath = resolved;
     return handle;
 }
-
-static NSMutableDictionary<NSString *, NSNumber *> *gHDKnownInodes;
 
 // LocalStorage resolves fid=<inode>. The inode comes from lstat when the
 // path's metadata is readable; otherwise walk down from the data-volume home,

@@ -11,14 +11,14 @@ let package = Package(
         .library(
             name: "WQAccess",
             targets: ["WQAccess"]
-        ),
+        )
     ],
     targets: [
         .target(
             name: "WQAccess",
             publicHeadersPath: "include",
             cSettings: [
-                .unsafeFlags(["-Wno-unused-function", "-Wno-deprecated-declarations"]),
+                .unsafeFlags(["-Wno-deprecated-declarations"])
             ]
         ),
         .testTarget(

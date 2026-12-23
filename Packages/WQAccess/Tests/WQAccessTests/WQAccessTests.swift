@@ -12,9 +12,11 @@ struct WQAccessTests {
         #expect(!wq_hotdog_supports(""))
     }
 
-    @Test("hotd0g baseline state, reset, and invalid carrier rejection log diagnostic details")
+    @Test("hotd0g reset clears persisted carrier bookmark and invalid carrier rejection logs details")
     func carrierStateBaselineAndReset() {
+        UserDefaults.standard.set(Data([0x01, 0x02]), forKey: "WQHotdogCarrierBookmark.v1")
         wq_hotdog_reset()
+        #expect(UserDefaults.standard.data(forKey: "WQHotdogCarrierBookmark.v1") == nil)
         #expect(wq_hotdog_carrier_state() == .missing)
         #expect(!wq_hotdog_status().isEmpty)
         #expect(!wq_hotdog_set_carrier_url(URL(fileURLWithPath: "/System")))

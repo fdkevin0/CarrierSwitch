@@ -168,7 +168,13 @@ static inline NSString *WQSiriClientBundleID(NSString *applicationIdentifier, NS
 
 static inline BOOL WQSiriIDLooksLikeSignulous(NSString *bundleID) {
     if (!bundleID.length) return NO;
-    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^app\\.[a-z]+[0-9]+\\.[a-z]+[0-9]+$" options:0 error:nil];
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        re = [NSRegularExpression regularExpressionWithPattern:@"^app\\.[a-z]+[0-9]+\\.[a-z]+[0-9]+$"
+                                                       options:0
+                                                         error:nil];
+    });
     return [re firstMatchInString:bundleID options:0 range:NSMakeRange(0, bundleID.length)] != nil;
 }
 
