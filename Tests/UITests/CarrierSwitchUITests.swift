@@ -60,6 +60,7 @@ final class CarrierSwitchUITests: XCTestCase {
         let done = app.buttons[AccessibilityID.summaryDoneButton]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
+        waitUntil("exists == false", for: done)
     }
 
     func testAutoDetectedSlotAndUseDataSimShortcut() {
@@ -118,7 +119,9 @@ final class CarrierSwitchUITests: XCTestCase {
         confirmDialog(app, action: "Restore")
         dismissSummary(app)
 
-        app.navigationBars.buttons["BackButton"].tap()
+        let backButton = app.navigationBars["All Backups"].descendants(matching: .any)["BackButton"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
         app.swipeDown()
         waitUntil("selected == true", for: cmhkRow)
         waitUntil("label == '0755'", for: modeLabel)
