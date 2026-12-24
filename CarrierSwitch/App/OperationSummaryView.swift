@@ -3,20 +3,22 @@ import SwiftUI
 struct OperationSummaryView: View {
     let summary: OperationSummary
     @Environment(\.dismiss) private var dismiss
-
-    private var isRestore: Bool {
-        summary.kind == .restored
-    }
+    @State private var appeared = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     VStack(spacing: 8) {
-                        Image(systemName: isRestore ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
-                            .font(.largeTitle)
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(isRestore ? Color.accentColor : Color.green)
+                        Image(
+                            systemName: summary.isRestore
+                                ? "arrow.uturn.backward.circle.fill"
+                                : "checkmark.circle.fill"
+                        )
+                        .font(.system(size: 44))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(summary.isRestore ? Color.accentColor : Color.green)
+                        .symbolEffect(.bounce, value: appeared)
                         Text(summary.title)
                             .font(.title2.bold())
                         Text(summary.message)
@@ -25,38 +27,37 @@ struct OperationSummaryView: View {
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical)
+                    .padding(.vertical, 4)
                 }
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
 
                 Section {
-                    Label {
-                        Text(.restartIPhoneToApplyChanges)
-                    } icon: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-
-                Section(.details) {
-                    LabeledContent(String(localized: .previous), value: summary.before)
-                    LabeledContent(String(localized: .current), value: summary.after)
+                    LabeledContent(String(localized: .summaryPrevious), value: summary.before)
+                    LabeledContent(String(localized: .summaryCurrent), value: summary.after)
                     LabeledContent {
                         Text(summary.directoryModeString)
                             .font(.callout.monospaced())
                     } label: {
-                        Text(.directoryMode)
+                        Text(.summaryDirectoryMode)
                     }
-                    if let backup = summary.backupName {
-                        monospacedRow(isRestore ? .restoredBackup : .savedBackup, value: backup)
+                    switch summary.kind {
+                    case .switched(let savedBackup):
+                        monospacedRow(.summarySavedBackup, value: savedBackup)
+                    case .restored(let restoredBackup, let savedPreviousAs):
+                        monospacedRow(.summaryRestoredBackup, value: restoredBackup)
+                        if let savedPreviousAs {
+                            monospacedRow(.summaryPreviousLinkSavedAs, value: savedPreviousAs)
+                        }
                     }
-                    if let saved = summary.savedCurrentAs {
-                        monospacedRow(.previousLinkSavedAs, value: saved)
-                    }
+                } header: {
+                    Text(.summarySectionDetails)
+                } footer: {
+                    Label(.commonRestartNotice, systemImage: "arrow.triangle.2.circlepath")
                 }
 
                 if !summary.warnings.isEmpty {
-                    Section(.warnings) {
+                    Section(.summarySectionWarnings) {
                         Label {
                             Text(summary.warnings.joined(separator: "\n"))
                                 .font(.footnote)
@@ -68,10 +69,12 @@ struct OperationSummaryView: View {
                     }
                 }
             }
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, 0, for: .scrollContent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(.done) {
+                    Button(.actionDone) {
                         dismiss()
                     }
                     .accessibilityIdentifier(AccessibilityID.summaryDoneButton)
@@ -80,6 +83,9 @@ struct OperationSummaryView: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .task {
+            appeared = true
+        }
     }
 
     private func monospacedRow(_ label: LocalizedStringResource, value: String) -> some View {

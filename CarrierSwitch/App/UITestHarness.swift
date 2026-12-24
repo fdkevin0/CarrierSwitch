@@ -56,6 +56,7 @@
             }
 
             let roots = paths.mapValues { [$0] }
+            let engine = CarrierEngine(directory: links, grant: CarrierEngine.noGrant)
             let testSnapshot = AccessSnapshot(
                 worseQueryAvailable: false,
                 appGroup: nil,
@@ -67,18 +68,18 @@
             if scenario == .needsAccess {
                 chmod(links.rawValue, 0o000)
                 let env = CarrierSwitchModel.Environment(
+                    targetPaths: { roots[$0] ?? $0.defaultPaths },
                     detectDataSlot: { DataSlotDetection(slot: nil, source: "ui-test", detail: "no-access") },
                     deviceDescription: "UI-Test",
                     dataServiceIdentifier: { nil },
                     captureAccessSnapshot: { _ in testSnapshot },
                     setTransferFolder: { _ in false },
-                    resetAccessCache: { nil }
+                    resetAccessCache: { .success(()) }
                 )
                 return CarrierSwitchModel(
-                    directory: links,
-                    targetRoots: roots,
+                    engine: engine,
                     defaults: nil,
-                    initialBackupRecords: [],
+                    initialBackupRecords: [:],
                     environment: env
                 )
             }
@@ -98,7 +99,7 @@
                 symlink(ctmPath.rawValue, slot2Link)
             }
 
-            var records: [BackupRecord] = []
+            var records: [CarrierSlot: BackupRecord] = [:]
             if withBackups {
                 let newest = "Carrier1Bundle.bundle.carrierswitch-20261219-162350-6D5431.bak"
                 let older = "Carrier1Bundle.bundle.carrierswitch-20261210-092000-A1B2C3.bak"
@@ -112,14 +113,11 @@
                 if let manualPath = linkAt(manual) {
                     symlink(nonPublicPath.rawValue, manualPath)
                 }
-                records.append(
-                    BackupRecord(
-                        name: newest,
-                        target: cmhkPath.rawValue,
-                        originalDirectoryMode: .writable,
-                        createdAt: Date(),
-                        slot: .one
-                    )
+                records[.one] = BackupRecord(
+                    name: newest,
+                    originalDirectoryMode: .writable,
+                    createdAt: Date(),
+                    slot: .one
                 )
             }
 
@@ -131,6 +129,7 @@
                 .flatMap(Int.init)
                 .flatMap(CarrierSlot.init(rawValue:)) ?? .one
             let env = CarrierSwitchModel.Environment(
+                targetPaths: { roots[$0] ?? $0.defaultPaths },
                 detectDataSlot: {
                     DataSlotDetection(slot: detected, source: "ui-test", detail: "slot-\(detected.rawValue)")
                 },
@@ -138,11 +137,10 @@
                 dataServiceIdentifier: { nil },
                 captureAccessSnapshot: { _ in testSnapshot },
                 setTransferFolder: { _ in false },
-                resetAccessCache: { nil }
+                resetAccessCache: { .success(()) }
             )
             return CarrierSwitchModel(
-                directory: links,
-                targetRoots: roots,
+                engine: engine,
                 defaults: nil,
                 initialBackupRecords: records,
                 environment: env

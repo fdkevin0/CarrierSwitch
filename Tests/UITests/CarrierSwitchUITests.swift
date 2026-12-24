@@ -40,10 +40,20 @@ final class CarrierSwitchUITests: XCTestCase {
         wait(for: [expectation(for: NSPredicate(format: predicate), evaluatedWith: element)], timeout: timeout)
     }
 
-    private func confirmAlert(_ app: XCUIApplication) {
+    private func confirmAlert(_ app: XCUIApplication, action label: String) {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons.element(boundBy: 1).tap()
+        let button = alert.buttons[label]
+        XCTAssertTrue(button.waitForExistence(timeout: 2))
+        button.tap()
+    }
+
+    private func confirmDialog(_ app: XCUIApplication, action label: String) {
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let button = sheet.buttons[label]
+        XCTAssertTrue(button.waitForExistence(timeout: 2))
+        button.tap()
     }
 
     private func dismissSummary(_ app: XCUIApplication) {
@@ -62,16 +72,16 @@ final class CarrierSwitchUITests: XCTestCase {
         let cmccRow = app.buttons[AccessibilityID.targetRow("cmcc")]
         let modeLabel = app.staticTexts[AccessibilityID.directoryModeLabel]
 
-        waitUntil("value == 'active'", for: ctmRow)
+        waitUntil("selected == true", for: ctmRow)
         waitUntil("label == '0555'", for: modeLabel)
 
-        slotPicker.buttons.element(boundBy: 0).tap()
-        waitUntil("value == 'active'", for: cmccRow)
+        slotPicker.buttons["SIM 1"].tap()
+        waitUntil("selected == true", for: cmccRow)
 
         let useData = app.buttons[AccessibilityID.useDataSlotButton]
         XCTAssertTrue(useData.waitForExistence(timeout: 5))
         useData.tap()
-        waitUntil("value == 'active'", for: ctmRow)
+        waitUntil("selected == true", for: ctmRow)
     }
 
     func testBackupCleanupSwipeDeleteAndRestore() {
@@ -81,7 +91,7 @@ final class CarrierSwitchUITests: XCTestCase {
         let cmhkRow = app.buttons[AccessibilityID.targetRow("cmhk")]
         let modeLabel = app.staticTexts[AccessibilityID.directoryModeLabel]
         XCTAssertTrue(cmccRow.waitForExistence(timeout: 10))
-        waitUntil("value == 'active'", for: cmccRow)
+        waitUntil("selected == true", for: cmccRow)
 
         app.buttons[AccessibilityID.allBackupsLink].tap()
 
@@ -90,7 +100,7 @@ final class CarrierSwitchUITests: XCTestCase {
         XCTAssertEqual(backupRows.count, 3)
 
         app.buttons[AccessibilityID.deleteOldBackupsButton].tap()
-        confirmAlert(app)
+        confirmDialog(app, action: "Delete")
         waitUntil("count == 2", for: backupRows)
 
         let manualRow = app.buttons[AccessibilityID.backupRow("Carrier1Bundle.bundle.bak")]
@@ -98,15 +108,15 @@ final class CarrierSwitchUITests: XCTestCase {
         let swipeDelete = app.buttons[AccessibilityID.swipeDeleteButton]
         XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5))
         swipeDelete.tap()
-        confirmAlert(app)
+        confirmDialog(app, action: "Delete")
         waitUntil("count == 1", for: backupRows)
 
         backupRows.firstMatch.tap()
-        confirmAlert(app)
+        confirmDialog(app, action: "Restore")
         dismissSummary(app)
 
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        waitUntil("value == 'active'", for: cmhkRow)
+        app.navigationBars.buttons["BackButton"].tap()
+        waitUntil("selected == true", for: cmhkRow)
         waitUntil("label == '0755'", for: modeLabel)
     }
 
@@ -123,9 +133,9 @@ final class CarrierSwitchUITests: XCTestCase {
 
         let nonPublicRow = app.buttons[AccessibilityID.targetRow("nonPublic")]
         nonPublicRow.tap()
-        confirmAlert(app)
+        confirmAlert(app, action: "Switch")
         dismissSummary(app)
-        waitUntil("value == 'active'", for: nonPublicRow)
+        waitUntil("selected == true", for: nonPublicRow)
         waitUntil("label == '0555'", for: modeLabel)
 
         lockSwitch.tap()
@@ -145,7 +155,12 @@ final class CarrierSwitchUITests: XCTestCase {
         waitUntil("isEnabled == true", for: shareButton)
 
         app.swipeUp()
-        app.buttons[AccessibilityID.resetAccessCacheButton].tap()
+        let resetButton = app.buttons[AccessibilityID.resetAccessCacheButton]
+        XCTAssertTrue(resetButton.waitForExistence(timeout: 5))
+        resetButton.tap()
+
+        waitUntil("isEnabled == true", for: resetButton)
         waitUntil("isEnabled == true", for: shareButton)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 }

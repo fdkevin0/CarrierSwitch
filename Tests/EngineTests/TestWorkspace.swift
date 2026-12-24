@@ -30,7 +30,7 @@ final class TestWorkspace {
         cmhk = try #require(root.appending(CarrierTarget.cmhk.primaryBundleFileName))
         ctm = try #require(root.appending(CarrierTarget.ctm.primaryBundleFileName))
         nonPublic = try #require(root.appending(CarrierTarget.nonPublic.primaryBundleFileName))
-        engine = CarrierEngine(directory: links)
+        engine = CarrierEngine(directory: links, grant: CarrierEngine.noGrant)
 
         for dir in [links, cmcc, cmhk, ctm, nonPublic] {
             try fm.createDirectory(atPath: dir.rawValue, withIntermediateDirectories: true)
@@ -89,7 +89,7 @@ final class TestWorkspace {
         backup: String,
         slot: CarrierSlot = .one,
         lock: Bool = false
-    ) -> OperationResult {
+    ) -> EngineOutcome<SwitchSuccess> {
         engine.switchLink(slot: slot, targets: [target], backupName: backup, lockDirectory: lock)
     }
 
@@ -97,11 +97,11 @@ final class TestWorkspace {
         _ backup: String,
         slot: CarrierSlot = .one,
         mode: DirectoryMode = .writable
-    ) -> OperationResult {
+    ) -> EngineOutcome<RestoreSuccess> {
         engine.restoreBackup(slot: slot, backupName: backup, restoreDirectoryMode: mode)
     }
 
-    func deleteBackups(_ names: [String], slot: CarrierSlot = .one) -> OperationResult {
+    func deleteBackups(_ names: [String], slot: CarrierSlot = .one) -> EngineOutcome<DeleteSuccess> {
         engine.deleteBackups(slot: slot, backupNames: names)
     }
 
@@ -109,7 +109,7 @@ final class TestWorkspace {
     func makeModel(
         detectedSlot: CarrierSlot? = .one,
         persistPreferences: Bool = true,
-        initialBackupRecords: [BackupRecord]? = nil,
+        initialBackupRecords: [CarrierSlot: BackupRecord]? = nil,
         dataServiceID: String? = "test-slot",
         accessSnapshot: AccessSnapshot = AccessSnapshot(
             worseQueryAvailable: false,
@@ -119,8 +119,9 @@ final class TestWorkspace {
             logTail: ""
         ),
         detectDataSlot: (@Sendable () -> DataSlotDetection)? = nil,
-        resetAccessCache: @escaping @Sendable () -> String? = { nil }
+        resetAccessCache: @escaping @Sendable () -> Result<Void, AccessCacheResetError> = { .success(()) }
     ) -> CarrierSwitchModel {
+        let roots = targetRoots
         let detector =
             detectDataSlot
             ?? {
@@ -131,6 +132,7 @@ final class TestWorkspace {
                 )
             }
         let environment = CarrierSwitchModel.Environment(
+            targetPaths: { roots[$0] ?? $0.defaultPaths },
             detectDataSlot: detector,
             deviceDescription: "Test-Device",
             dataServiceIdentifier: { dataServiceID },
@@ -139,8 +141,7 @@ final class TestWorkspace {
             resetAccessCache: resetAccessCache
         )
         return CarrierSwitchModel(
-            directory: links,
-            targetRoots: targetRoots,
+            engine: engine,
             defaults: persistPreferences ? defaults : nil,
             initialBackupRecords: initialBackupRecords,
             environment: environment

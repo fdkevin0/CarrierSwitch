@@ -18,13 +18,14 @@ struct CarrierSwitchModelTests {
         #expect(model.autoDetectedSlot == .two)
         #expect(model.selectedSlot == .two)
         #expect(model.currentTarget == .ctm)
+        #expect(model.currentDescriptor == .known(.ctm))
         #expect(model.currentDescriptor.shortName == "CTM")
         #expect(model.autoDetectionMessage.contains("CTM"))
 
         // Switching slot 2 to CMCC must immediately refresh autoDetectionMessage without another refresh().
         await model.performSwitch(to: .cmcc)
         #expect(model.currentTarget == .cmcc)
-        #expect(model.autoDetectionMessage.contains("CMCC"))
+        #expect(model.autoDetectionMessage.contains("China Mobile"))
 
         model.selectSlot(.one)
         #expect(model.selectedSlot == .one)
@@ -70,7 +71,7 @@ struct CarrierSwitchModelTests {
         #expect(w.readSymlink(.two) == w.ctm.rawValue)
     }
 
-    @Test("BackupRecord tracks directory modes, persists lockAfterSwitch via property, and falls back to disk")
+    @Test("BackupRecord tracks directory modes, persists preferences across instances, and falls back to disk")
     func backupRecordTrackingAndFallback() async throws {
         let w = try TestWorkspace("switch-restore")
         try w.createSymlink(target: w.cmhk, slot: .one)
@@ -79,13 +80,13 @@ struct CarrierSwitchModelTests {
         let model = w.makeModel(detectedSlot: .one)
         await model.refresh()
         model.lockAfterSwitch = false
-        #expect(!w.defaults.bool(forKey: "carrierswitch.lockAfterSwitch.v1"))
+        #expect(!w.makeModel(detectedSlot: .one).lockAfterSwitch)
         model.lockAfterSwitch = true
-        #expect(w.defaults.bool(forKey: "carrierswitch.lockAfterSwitch.v1"))
+        #expect(w.makeModel(detectedSlot: .one).lockAfterSwitch)
 
         await model.performSwitch(to: .cmcc)
         #expect(model.alert == nil)
-        #expect(model.operationSummary?.kind == .switched)
+        #expect(model.operationSummary?.isRestore == false)
         #expect(model.operationSummary?.directoryModeAfter == .locked)
         #expect(model.currentTarget == .cmcc)
         #expect(model.isDirectoryLocked)
@@ -97,7 +98,7 @@ struct CarrierSwitchModelTests {
 
         await model.restoreBackup(named: backup.name)
         #expect(model.alert == nil)
-        #expect(model.operationSummary?.kind == .restored)
+        #expect(model.operationSummary?.isRestore == true)
         #expect(model.operationSummary?.directoryModeAfter == .writable)
         #expect(model.currentTarget == .cmhk)
         #expect(!model.isDirectoryLocked)
@@ -106,7 +107,7 @@ struct CarrierSwitchModelTests {
         #expect(model.restoreDirectoryMode(for: replaced) == .locked)
 
         // Fresh model with no persisted records falls back to disk backup.
-        let fresh = w.makeModel(detectedSlot: .one, persistPreferences: false, initialBackupRecords: [])
+        let fresh = w.makeModel(detectedSlot: .one, persistPreferences: false, initialBackupRecords: [:])
         await fresh.refresh()
         #expect(fresh.activeBackup?.name == replaced.name)
     }
@@ -126,9 +127,8 @@ struct CarrierSwitchModelTests {
             detectedSlot: .one,
             persistPreferences: false,
             initialBackupRecords: [
-                BackupRecord(
+                .one: BackupRecord(
                     name: newest,
-                    target: w.cmhk.rawValue,
                     originalDirectoryMode: .writable,
                     createdAt: Date(),
                     slot: .one
@@ -152,7 +152,7 @@ struct CarrierSwitchModelTests {
         let model = w.makeModel(
             detectedSlot: .one,
             persistPreferences: false,
-            resetAccessCache: { "Simulated reset failure" }
+            resetAccessCache: { .failure(AccessCacheResetError(detail: "Simulated reset failure")) }
         )
         await model.refresh()
 
@@ -177,17 +177,21 @@ struct CarrierSwitchModelTests {
         #expect(model.statusAccessErrorText != nil)
     }
 
-    @Test("CarrierTarget path matching derives from metadata and v2 BackupRecord decodes")
+    @Test("CarrierTarget path matching, CarrierDescriptor classification, and legacy v2 BackupRecord decode")
     func targetMatchingAndBackupRecordCodable() throws {
-        #expect(CarrierTarget.from(path: CarrierPaths.cmcc.rawValue) == .cmcc)
-        #expect(CarrierTarget.from(path: CarrierPaths.cmccNamed.rawValue) == .cmcc)
-        #expect(CarrierTarget.from(path: CarrierPaths.cmhk.rawValue + "/") == .cmhk)
-        #expect(CarrierTarget.from(path: CarrierPaths.cmhkNamed.rawValue) == .cmhk)
-        #expect(CarrierTarget.from(path: CarrierPaths.ctm.rawValue) == .ctm)
-        #expect(CarrierTarget.from(path: CarrierPaths.ctmNamed.rawValue) == .ctm)
-        #expect(CarrierTarget.from(path: CarrierPaths.nonPublic.rawValue) == .nonPublic)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/46000") == .cmcc)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/CMCC_cn.bundle") == .cmcc)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/45412/") == .cmhk)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/CMCC_hk.bundle") == .cmhk)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/45501") == .ctm)
+        #expect(CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/CTM_mo.bundle") == .ctm)
+        #expect(
+            CarrierTarget.from(path: "/System/Library/Carrier Bundles/iPhone/NonPublicNetwork.bundle") == .nonPublic)
         #expect(CarrierTarget.from(path: "/custom/Unknown.bundle") == nil)
+        #expect(CarrierDescriptor.describe("/custom/Unknown.bundle") == .custom("Unknown.bundle"))
+        #expect(CarrierDescriptor.describe(nil) == .unknown)
 
+        // Legacy v2 records persisted a redundant `target` field; decoding must remain backwards-compatible.
         let json =
             #"{"name":"Carrier1Bundle.bundle.bak","target":"/System/Library/Carrier Bundles/iPhone/45412","originalDirectoryMode":493,"createdAt":1000,"slot":1}"#
         let record = try JSONDecoder().decode(BackupRecord.self, from: Data(json.utf8))

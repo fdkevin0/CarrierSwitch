@@ -38,7 +38,7 @@ extension View {
             case .failure(let error):
                 if (error as NSError).code != NSUserCancelledError {
                     model.alert = ModelAlert(
-                        title: String(localized: .unableToOpenFolderPicker),
+                        title: String(localized: .alertFolderPickerFailed),
                         message: error.localizedDescription
                     )
                 }

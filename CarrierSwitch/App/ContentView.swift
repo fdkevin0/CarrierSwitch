@@ -6,6 +6,19 @@ struct ContentView: View {
     @State private var pendingSwitchTarget: CarrierTarget?
     @State private var showFolderPicker = false
 
+    private enum ScreenState: Equatable {
+        case loading
+        case ready
+        case unavailable
+    }
+
+    private var screenState: ScreenState {
+        guard let status = model.status else {
+            return .loading
+        }
+        return status.accessReady ? .ready : .unavailable
+    }
+
     var body: some View {
         @Bindable var bindable = model
 
@@ -14,21 +27,25 @@ struct ContentView: View {
                 if let status = model.status {
                     if status.accessReady {
                         readyForm(status: status)
+                            .transition(.opacity)
                     } else {
                         accessUnavailableView(status: status)
+                            .transition(.opacity)
                     }
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
                 }
             }
+            .animation(.easeInOut(duration: 0.25), value: screenState)
             .navigationTitle(Text(verbatim: "CarrierSwitch"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         DiagnosticsView()
                     } label: {
-                        Label(.diagnostics, systemImage: "info.circle")
+                        Label(.diagTitle, systemImage: "info.circle")
                     }
                     .accessibilityIdentifier(AccessibilityID.diagnosticsButton)
                 }
@@ -36,12 +53,12 @@ struct ContentView: View {
         }
         .transferFolderImporter(isPresented: $showFolderPicker, model: model)
         .alert(
-            .switchCarrierBundle,
+            .confirmSwitchTitle,
             isPresented: .isPresent($pendingSwitchTarget),
             presenting: pendingSwitchTarget
         ) { target in
-            Button(.cancel, role: .cancel) {}
-            Button(.switch) {
+            Button(.actionCancel, role: .cancel) {}
+            Button(.actionSwitch) {
                 Task { await model.performSwitch(to: target) }
             }
         } message: { target in
@@ -52,7 +69,7 @@ struct ContentView: View {
             isPresented: .isPresent($bindable.alert),
             presenting: model.alert
         ) { _ in
-            Button(.ok, role: .cancel) {}
+            Button(.actionOk, role: .cancel) {}
         } message: { alert in
             Text(alert.message)
         }
@@ -60,7 +77,7 @@ struct ContentView: View {
             OperationSummaryView(summary: summary)
         }
         .sensoryFeedback(trigger: model.feedbackEvent) { _, event in
-            switch event {
+            switch event?.kind {
             case .success:
                 return .success
             case .error:
@@ -85,44 +102,55 @@ struct ContentView: View {
         ContentUnavailableView {
             Label(
                 status.directoryExists
-                    ? String(localized: .fileAccessRequired)
-                    : String(localized: .bundleLinksNotFound),
+                    ? String(localized: .accessRequiredTitle)
+                    : String(localized: .accessMissingTitle),
                 systemImage: status.directoryExists ? "folder.badge.questionmark" : "simcard"
             )
         } description: {
             VStack(spacing: 8) {
                 Text(
                     status.directoryExists
-                        ? String(
-                            localized:
-                                .chooseAnyFolderUnderOnMyIPhoneAsATemporaryTransferFolderForHotd0GExistingFilesAreNotModified
-                        )
-                        : String(localized: .makeSureASimCardIsInsertedAndCarrierBundlesHaveBeenInitialized)
+                        ? String(localized: .accessRequiredDescription)
+                        : String(localized: .accessMissingDescription)
                 )
                 if let error = model.statusAccessErrorText {
                     Text(error)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
             }
         } actions: {
             if status.directoryExists {
-                Button {
-                    showFolderPicker = true
-                } label: {
-                    Label(.chooseFolder, systemImage: "folder")
+                VStack(spacing: 12) {
+                    Button {
+                        showFolderPicker = true
+                    } label: {
+                        Label(.actionChooseFolder, systemImage: "folder")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier(AccessibilityID.chooseFolderButton)
+
+                    Button {
+                        Task { await model.refresh() }
+                    } label: {
+                        Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(model.isRefreshing)
+                    .accessibilityIdentifier(AccessibilityID.retryAccessButton)
                 }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier(AccessibilityID.chooseFolderButton)
+            } else {
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(model.isRefreshing)
+                .accessibilityIdentifier(AccessibilityID.retryAccessButton)
             }
-            Button {
-                Task { await model.refresh() }
-            } label: {
-                Label(model.isRefreshing ? .checking : .retry, systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .disabled(model.isRefreshing)
-            .accessibilityIdentifier(AccessibilityID.retryAccessButton)
         }
     }
 
@@ -132,7 +160,7 @@ struct ContentView: View {
         return Form {
             Section {
                 Picker(
-                    .sim,
+                    .commonSim,
                     selection: Binding(
                         get: { model.selectedSlot },
                         set: { model.selectSlot($0) }
@@ -148,17 +176,7 @@ struct ContentView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             } footer: {
-                HStack {
-                    Text(model.autoDetectionMessage)
-                    if let detected = model.autoDetectedSlot, detected != model.selectedSlot {
-                        Spacer()
-                        Button(.useDataSim) {
-                            model.selectSlot(detected)
-                        }
-                        .font(.footnote)
-                        .accessibilityIdentifier(AccessibilityID.useDataSlotButton)
-                    }
-                }
+                slotDetectionFooter
             }
 
             Section {
@@ -169,9 +187,9 @@ struct ContentView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
-                } else if model.currentTarget == nil, model.currentDescriptor.isKnown {
+                } else if case .custom(let name) = model.currentDescriptor {
                     targetLabel(
-                        model.currentDescriptor.fullName,
+                        name,
                         model.currentDescriptor.code,
                         active: true,
                         working: false
@@ -180,29 +198,26 @@ struct ContentView: View {
 
                 ForEach(CarrierTarget.allCases) { target in
                     let active = model.currentTarget == target
-                    let meta = target.metadata
                     Button {
                         if model.canSwitch(to: target) {
                             pendingSwitchTarget = target
                         }
                     } label: {
                         targetLabel(
-                            meta.title,
-                            "\(meta.code) · \(meta.subtitle)",
+                            target.title,
+                            "\(target.code) · \(target.subtitle)",
                             active: active,
                             working: model.switchingTarget == target
                         )
                     }
-                    .buttonStyle(.plain)
                     .disabled(!active && !model.canSwitch(to: target))
                     .accessibilityIdentifier(AccessibilityID.targetRow(target.rawValue))
-                    .accessibilityValue(active ? "active" : "")
                     .accessibilityAddTraits(active ? .isSelected : [])
                 }
             } header: {
-                Text(.carrierBundle)
+                Text(.homeSectionCarrierBundle)
             } footer: {
-                Text(.restartIPhoneToApplyChanges)
+                Text(.commonRestartNotice)
             }
 
             Section {
@@ -215,22 +230,24 @@ struct ContentView: View {
                     )
                 ) {
                     VStack(alignment: .leading) {
-                        Text(.lockDirectory)
+                        Text(.homeLockDirectory)
                         Text(status.directoryModeString)
                             .font(.caption.monospaced())
                             .foregroundStyle(status.directoryLocked ? Color.orange : Color.secondary)
+                            .contentTransition(.numericText())
+                            .animation(.snappy(duration: 0.25), value: status.directoryModeString)
                             .accessibilityIdentifier(AccessibilityID.directoryModeLabel)
                     }
                 }
                 .disabled(model.isWorking || model.isRefreshing)
                 .accessibilityIdentifier(AccessibilityID.lockDirectoryToggle)
 
-                Toggle(.lockAfterSwitch, isOn: $bindable.lockAfterSwitch)
+                Toggle(.homeLockAfterSwitch, isOn: $bindable.lockAfterSwitch)
                     .disabled(model.isWorking)
             } header: {
-                Text(.directoryProtection)
+                Text(.homeSectionDirectoryProtection)
             } footer: {
-                Text(.lockingSetsPermissionsTo0555IfUnlockingFailsLaterRestore0755InAFileManager)
+                Text(.homeDirectoryProtectionFooter)
             }
 
             Section {
@@ -239,8 +256,10 @@ struct ContentView: View {
                 } label: {
                     LabeledContent {
                         Text("\(model.backups.count)")
+                            .contentTransition(.numericText())
+                            .animation(.snappy(duration: 0.25), value: model.backups.count)
                     } label: {
-                        Text(.allBackups)
+                        Text(.backupsTitle)
                         if let active = model.activeBackup {
                             let summary = CarrierDescriptor.describe(active.target).summary
                             let date = model.backupCreatedDate(for: active)
@@ -257,6 +276,35 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var slotDetectionFooter: some View {
+        let detectedOther = model.autoDetectedSlot.flatMap { $0 != model.selectedSlot ? $0 : nil }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(model.autoDetectionMessage)
+                if let detected = detectedOther {
+                    Spacer(minLength: 8)
+                    useDataSimButton(for: detected)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.autoDetectionMessage)
+                if let detected = detectedOther {
+                    useDataSimButton(for: detected)
+                }
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: detectedOther)
+    }
+
+    private func useDataSimButton(for slot: CarrierSlot) -> some View {
+        Button(.actionUseDataSim) {
+            model.selectSlot(slot)
+        }
+        .font(.footnote)
+        .accessibilityIdentifier(AccessibilityID.useDataSlotButton)
+    }
+
     private func targetLabel(_ title: String, _ subtitle: String, active: Bool, working: Bool) -> some View {
         HStack {
             VStack(alignment: .leading) {
@@ -267,13 +315,19 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if working {
-                ProgressView()
-            } else if active {
-                Image(systemName: "checkmark")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Color.accentColor)
+            Group {
+                if working {
+                    ProgressView()
+                        .transition(.scale.combined(with: .opacity))
+                } else if active {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.accentColor)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
+            .animation(.snappy(duration: 0.25), value: active)
+            .animation(.snappy(duration: 0.25), value: working)
         }
         .contentShape(Rectangle())
     }

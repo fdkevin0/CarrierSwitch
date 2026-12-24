@@ -7,12 +7,12 @@ struct DiagnosticsView: View {
 
     var body: some View {
         Form {
-            Section(.environment) {
+            Section(.diagSectionEnvironment) {
                 if model.status == nil {
                     LabeledContent {
                         ProgressView()
                     } label: {
-                        Text(.fileAccess)
+                        Text(.diagRowFileAccess)
                     }
                 }
                 ForEach(model.diagnosticRows) { row in
@@ -35,57 +35,58 @@ struct DiagnosticsView: View {
             Section {
                 Button {
                     Task {
+                        exportText = ""
                         await model.refresh()
                         await reloadExport()
                     }
                 } label: {
-                    Label(model.isRefreshing ? .checking : .retry, systemImage: "arrow.clockwise")
+                    Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
                 }
-                .disabled(model.isRefreshing)
+                .disabled(model.isWorking || model.isRefreshing)
 
                 if model.status?.accessReady != true {
                     Button {
                         showFolderPicker = true
                     } label: {
-                        Label(.chooseFolder, systemImage: "folder")
+                        Label(.actionChooseFolder, systemImage: "folder")
                     }
+                    .disabled(model.isWorking || model.isRefreshing)
                 }
 
-                Button {
+                Button(role: .destructive) {
                     Task {
+                        exportText = ""
                         await model.resetAccessCache()
                         await reloadExport()
                     }
                 } label: {
-                    Label(.resetAccessCache, systemImage: "arrow.counterclockwise")
+                    Label(.actionResetAccessCache, systemImage: "arrow.counterclockwise")
                 }
                 .disabled(model.isWorking || model.isRefreshing)
                 .accessibilityIdentifier(AccessibilityID.resetAccessCacheButton)
             } header: {
-                Text(.actions)
+                Text(.diagSectionActions)
             } footer: {
-                Text(
-                    .standardBuildsTryWorseQueryFirstRequiresAppGroupAndFallBackToHotd0GTrollStoreBuildsRunWithoutSandbox
-                )
+                Text(.diagActionsFooter)
             }
 
             Section {
-                Text(model.accessLogTail.isEmpty ? String(localized: .noLogsRecorded) : model.accessLogTail)
+                Text(model.accessLogTail.isEmpty ? String(localized: .diagNoLogs) : model.accessLogTail)
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             } header: {
-                Text(.accessLog)
+                Text(.diagSectionAccessLog)
             } footer: {
-                Text(.diagnosticsStayOnDeviceExportedReportsAutomaticallyRedactContainerUuidsAndServiceIdentifiers)
+                Text(.diagPrivacyFooter)
             }
         }
-        .navigationTitle(.diagnostics)
+        .navigationTitle(.diagTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: exportText, subject: Text(.carrierSwitchDiagnostics)) {
-                    Label(.share, systemImage: "square.and.arrow.up")
+                ShareLink(item: exportText, subject: Text(.diagShareSubject)) {
+                    Label(.actionShare, systemImage: "square.and.arrow.up")
                 }
                 .disabled(exportText.isEmpty)
                 .accessibilityIdentifier(AccessibilityID.shareDiagnosticsButton)
@@ -95,6 +96,7 @@ struct DiagnosticsView: View {
             await reloadExport()
         }
         .transferFolderImporter(isPresented: $showFolderPicker, model: model) {
+            exportText = ""
             await reloadExport()
         }
     }

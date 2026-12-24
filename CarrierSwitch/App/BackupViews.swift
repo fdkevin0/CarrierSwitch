@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum BackupAlert {
+private enum BackupDialog {
     case restore(BackupItem)
     case delete(BackupItem)
     case cleanUp([BackupItem])
@@ -8,27 +8,28 @@ private enum BackupAlert {
     var title: String {
         switch self {
         case .restore:
-            return String(localized: .restoreBackup)
+            return String(localized: .confirmRestoreTitle)
         case .delete:
-            return String(localized: .deleteBackup)
+            return String(localized: .confirmDeleteTitle)
         case .cleanUp(let items):
-            return String(localized: .deleteOldBackups(items.count))
+            return String(localized: .confirmCleanupTitle(items.count))
         }
     }
 }
 
 struct AllBackupsView: View {
     @Environment(CarrierSwitchModel.self) private var model
-    @State private var activeAlert: BackupAlert?
+    @State private var activeDialog: BackupDialog?
 
     var body: some View {
         Group {
             if model.backups.isEmpty {
                 ContentUnavailableView {
-                    Label(.noBackupsYet, systemImage: "clock.arrow.circlepath")
+                    Label(.backupsEmptyTitle, systemImage: "clock.arrow.circlepath")
                 } description: {
-                    Text(.aBackupOfSWillAppearHereAfterSwitching(model.selectedSlot.title, model.selectedSlot.linkName))
+                    Text(.backupsEmptyDescription(model.selectedSlot.title, model.selectedSlot.linkName))
                 }
+                .transition(.opacity)
             } else {
                 List {
                     Section {
@@ -36,18 +37,16 @@ struct AllBackupsView: View {
                             backupRow(item)
                         }
                     } footer: {
-                        Text(
-                            .tapABackupToRestoreOnlyTheLatestAutomaticBackupIsKeptPerSlotManualBackupsAreNeverRemovedAutomatically
-                        )
+                        Text(.backupsFooter)
                     }
 
                     if !model.oldAutomaticBackups.isEmpty {
                         Section {
                             Button(role: .destructive) {
-                                activeAlert = .cleanUp(model.oldAutomaticBackups)
+                                activeDialog = .cleanUp(model.oldAutomaticBackups)
                             } label: {
                                 Label(
-                                    .deleteOldAutomaticBackups(model.oldAutomaticBackups.count),
+                                    .backupsDeleteOldButton(model.oldAutomaticBackups.count),
                                     systemImage: "trash"
                                 )
                             }
@@ -56,56 +55,51 @@ struct AllBackupsView: View {
                         }
                     }
                 }
+                .transition(.opacity)
             }
         }
-        .navigationTitle(.allBackups)
+        .animation(.default, value: model.backups)
+        .navigationTitle(.backupsTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .alert(
-            activeAlert?.title ?? "",
-            isPresented: .isPresent($activeAlert),
-            presenting: activeAlert
-        ) { alert in
-            switch alert {
+        .confirmationDialog(
+            activeDialog?.title ?? "",
+            isPresented: .isPresent($activeDialog),
+            titleVisibility: .visible,
+            presenting: activeDialog
+        ) { dialog in
+            switch dialog {
             case .restore(let item):
-                Button(.cancel, role: .cancel) {}
-                Button(.restore) {
+                Button(.actionRestore) {
                     Task { await model.restoreBackup(named: item.name) }
                 }
+                Button(.actionCancel, role: .cancel) {}
             case .delete(let item):
-                Button(.cancel, role: .cancel) {}
-                Button(.delete, role: .destructive) {
+                Button(.actionDelete, role: .destructive) {
                     Task { await model.deleteBackups(named: [item.name]) }
                 }
+                Button(.actionCancel, role: .cancel) {}
             case .cleanUp(let items):
-                Button(.cancel, role: .cancel) {}
-                Button(.delete, role: .destructive) {
+                Button(.actionDelete, role: .destructive) {
                     Task { await model.deleteBackups(named: items.map(\.name)) }
                 }
+                Button(.actionCancel, role: .cancel) {}
             }
-        } message: { alert in
-            switch alert {
+        } message: { dialog in
+            switch dialog {
             case .restore(let item):
                 Text(model.restoreConfirmationMessage(for: item))
             case .delete(let item):
                 Text(deleteMessage(for: item))
             case .cleanUp:
-                Text(
-                    .keepOnlyTheLatestAutomaticBackupForManualBackupsAndTheActiveConfigurationAreNotAffected(
-                        model.selectedSlot.title
-                    )
-                )
+                Text(.confirmCleanupMessage(model.selectedSlot.title))
             }
         }
     }
 
     private func deleteMessage(for item: BackupItem) -> String {
-        let base = String(
-            localized: .deleteTheBackupPointingToThisCannotBeUndoneYourActiveConfigurationIsNotAffected(
-                CarrierDescriptor.describe(item.target).summary
-            )
-        )
+        let base = String(localized: .confirmDeleteMessage(CarrierDescriptor.describe(item.target).summary))
         if model.backups.count == 1 {
-            return base + "\n\n" + String(localized: .thisIsTheOnlyRemainingBackupForThisSlot)
+            return base + "\n\n" + String(localized: .confirmDeleteOnlyRemainingNote)
         }
         return base
     }
@@ -116,7 +110,7 @@ struct AllBackupsView: View {
             .formatted(.dateTime.year().month().day().hour().minute())
 
         return Button {
-            activeAlert = .restore(item)
+            activeDialog = .restore(item)
         } label: {
             HStack {
                 VStack(alignment: .leading) {
@@ -137,14 +131,13 @@ struct AllBackupsView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .disabled(model.isWorking)
         .accessibilityIdentifier(AccessibilityID.backupRow(item.name))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
-                activeAlert = .delete(item)
+                activeDialog = .delete(item)
             } label: {
-                Label(.delete, systemImage: "trash")
+                Label(.actionDelete, systemImage: "trash")
             }
             .disabled(model.isWorking)
             .accessibilityIdentifier(AccessibilityID.swipeDeleteButton)
