@@ -12,7 +12,7 @@ permissions:
 jobs:
   tests:
     name: Build & Test
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Check Swift formatting & lint
