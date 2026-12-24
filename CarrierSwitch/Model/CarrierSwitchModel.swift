@@ -591,7 +591,8 @@ final class CarrierSwitchModel {
         }
     }
 
-    func restoreBackup(named name: String) async {
+    @discardableResult
+    func restoreBackup(named name: String) async -> Bool {
         let slot = selectedSlot
 
         guard
@@ -609,7 +610,7 @@ final class CarrierSwitchModel {
                 }
             )
         else {
-            return
+            return false
         }
 
         switch outcome.result {
@@ -623,9 +624,11 @@ final class CarrierSwitchModel {
             }
             feedbackEvent = FeedbackEvent(.success)
             operationSummary = OperationSummary(slot: slot, outcome: outcome, success: success)
+            return true
         case .failure:
             feedbackEvent = FeedbackEvent(.error)
             alert = ModelAlert(title: String(localized: .alertRestoreFailed), message: outcome.formattedFailure)
+            return false
         }
     }
 

@@ -19,6 +19,7 @@ private enum BackupDialog {
 
 struct AllBackupsView: View {
     @Environment(CarrierSwitchModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var activeDialog: BackupDialog?
 
     var body: some View {
@@ -70,7 +71,11 @@ struct AllBackupsView: View {
             switch dialog {
             case .restore(let item):
                 Button(.actionRestore) {
-                    Task { await model.restoreBackup(named: item.name) }
+                    Task {
+                        if await model.restoreBackup(named: item.name) {
+                            dismiss()
+                        }
+                    }
                 }
                 Button(.actionCancel, role: .cancel) {}
             case .delete(let item):

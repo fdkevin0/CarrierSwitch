@@ -2,18 +2,8 @@ import XCTest
 
 @MainActor
 final class CarrierSwitchUITests: XCTestCase {
-    private var testRoot: String?
-
     override func setUpWithError() throws {
         continueAfterFailure = false
-    }
-
-    override func tearDownWithError() throws {
-        if let root = testRoot {
-            chmod((root as NSString).appendingPathComponent("BundleLinks"), 0o755)
-            try? FileManager.default.removeItem(atPath: root)
-            testRoot = nil
-        }
     }
 
     private func launchApp(
@@ -24,7 +14,10 @@ final class CarrierSwitchUITests: XCTestCase {
     ) -> XCUIApplication {
         let root = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("CarrierSwitchUITestRunner-\(UUID().uuidString)")
-        testRoot = root
+        addTeardownBlock {
+            chmod((root as NSString).appendingPathComponent("BundleLinks"), 0o755)
+            try? FileManager.default.removeItem(atPath: root)
+        }
 
         let app = XCUIApplication()
         app.launchEnvironment[UITestLaunch.scenarioKey] = scenario.rawValue
@@ -119,10 +112,8 @@ final class CarrierSwitchUITests: XCTestCase {
         confirmDialog(app, action: "Restore")
         dismissSummary(app)
 
-        let navBar = app.navigationBars["All Backups"]
-        XCTAssertTrue(navBar.waitForExistence(timeout: 5))
-        navBar.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
         app.swipeDown()
+        XCTAssertTrue(cmhkRow.waitForExistence(timeout: 5))
         waitUntil("selected == true", for: cmhkRow)
         waitUntil("label == '0755'", for: modeLabel)
     }
