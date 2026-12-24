@@ -1,8 +1,8 @@
 # CarrierSwitch
 
-[![CI](https://github.com/campsv/CarrierSwitch/actions/workflows/ci.yml/badge.svg)](https://github.com/campsv/CarrierSwitch/actions/workflows/ci.yml)
+[![CI](https://github.com/fdkevin0/CarrierSwitch/actions/workflows/ci.yml/badge.svg)](https://github.com/fdkevin0/CarrierSwitch/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/campsv/CarrierSwitch?label=release)](https://github.com/campsv/CarrierSwitch/releases)
+[![Latest release](https://img.shields.io/github/v/release/fdkevin0/CarrierSwitch?label=release)](https://github.com/fdkevin0/CarrierSwitch/releases)
 
 原生 iOS 系统工具：选择**卡 1 或卡 2**，自动备份 `BundleLinks` 中对应的 `CarrierNBundle.bundle` 符号链接，切换指向 **CMCC、CMHK、CTM** 或 **NonPublicNetwork**，回读校验，并可选将 `BundleLinks` 目录锁为 `0555`。重启 iPhone 后生效。
 
@@ -16,15 +16,15 @@
 
 ## 下载
 
-构建产物统一发布在 [GitHub Releases](https://github.com/campsv/CarrierSwitch/releases/latest)：
+构建产物统一发布在 [GitHub Releases](https://github.com/fdkevin0/CarrierSwitch/releases/latest)：
 
 | 文件 | 用途 | 安装方式 |
 | --- | --- | --- |
-| [CarrierSwitch.ipa](https://github.com/campsv/CarrierSwitch/releases/latest/download/CarrierSwitch.ipa) | 双通道版（App Group：`worse_query` 优先，`hotd0g` 回退） | 用 AltStore / SideStore / Sideloadly 等保留 App Group 权限重签安装 |
-| [CarrierSwitch-hotd0g-only.ipa](https://github.com/campsv/CarrierSwitch/releases/latest/download/CarrierSwitch-hotd0g-only.ipa) | 无 App Group 备选版（仅 `hotd0g`） | 签名工具无法授权 App Group 时使用 |
-| [CarrierSwitch-trollstore.tipa](https://github.com/campsv/CarrierSwitch/releases/latest/download/CarrierSwitch-trollstore.tipa) | TrollStore 版（`no-sandbox` 直写） | 通过 TrollStore 安装，勿用于普通自签 |
+| [CarrierSwitch.ipa](https://github.com/fdkevin0/CarrierSwitch/releases/latest/download/CarrierSwitch.ipa) | 双通道版（App Group：`worse_query` 优先，`hotd0g` 回退） | 用 AltStore / SideStore / Sideloadly 等保留 App Group 权限重签安装 |
+| [CarrierSwitch-hotd0g-only.ipa](https://github.com/fdkevin0/CarrierSwitch/releases/latest/download/CarrierSwitch-hotd0g-only.ipa) | 无 App Group 备选版（仅 `hotd0g`） | 签名工具无法授权 App Group 时使用 |
+| [CarrierSwitch-trollstore.tipa](https://github.com/fdkevin0/CarrierSwitch/releases/latest/download/CarrierSwitch-trollstore.tipa) | TrollStore 版（`no-sandbox` 直写） | 通过 TrollStore 安装，勿用于普通自签 |
 
-最低系统要求：**iOS 17.0**（arm64），Bundle ID `com.aaron.carrierswitch`。校验值见 Releases 中的 `SHA256SUMS.txt`。
+最低系统要求：**iOS 17.0**（arm64），Bundle ID `com.fdkevin.carrierswitch`。校验值见 Releases 中的 `SHA256SUMS.txt`。
 
 ## 访问机制：worse_query + hotd0g
 
@@ -32,7 +32,7 @@
 
 | 版本 | 签名 Entitlement | 访问顺序 |
 | --- | --- | --- |
-| `CarrierSwitch.ipa` | `com.apple.security.application-groups` = `group.com.aaron.carrierswitch` | 优先 `worse_query`，不可用或失败时自动回退 `hotd0g` |
+| `CarrierSwitch.ipa` | `com.apple.security.application-groups` = `group.com.fdkevin.carrierswitch` | 优先 `worse_query`，不可用或失败时自动回退 `hotd0g` |
 | `CarrierSwitch-hotd0g-only.ipa` | 无 App Group | 仅使用 `hotd0g` |
 | `CarrierSwitch-trollstore.tipa` | `no-sandbox` / `platform-application` | 直接读写，无需中转 |
 
@@ -110,4 +110,4 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 
 ## 许可证
 
-本项目以 **GPL-3.0-or-later** 发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。与 Apple、CMHK、中国移动、CTM 均无关联。
+本分支基于上游 [campsv/CarrierSwitch](https://github.com/campsv/CarrierSwitch) 维护，以 **GPL-3.0-or-later** 发布，详见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。与 Apple、CMHK、中国移动、CTM 均无关联。

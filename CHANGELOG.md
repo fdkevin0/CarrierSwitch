@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0 (11) — 2026-12-24
+
+- 原生 SwiftUI 界面重构（`@Observable` / `NavigationStack` / `Form` / `List` / `ContentUnavailableView` / `ShareLink`），补齐按压反馈、原生过渡动效、`confirmationDialog` 底部确认单与无障碍 `.isSelected` 支持。
+- 全面升级 Swift 6，新增 **English / 简体中文 / 繁體中文** 语义化 `.xcstrings` 本地化目录。
+- 将 `WQAccess` 隔离封装为本地 Swift Package（`Packages/WQAccess`），修复沙盒句柄泄漏、XPC 锁不平衡与访问缓存重置问题。
+- 重构 `CarrierEngine` 与 `CarrierSwitchModel`：拆分 `EngineTypes` 强类型结果、注入 `AccessGrant` seam、全链路 `Result<T, POSIXErrno>` 与单 `dirfd` 复用、支持相对符号链接目标解析与按槽位字典化的备份记录。
+- 独立分支 Bundle ID 切换为 `com.fdkevin.carrierswitch`（App Group `group.com.fdkevin.carrierswitch`），配置收口至 `Config/Signing.xcconfig`。
+- 统一测试与 CI 流程：Swift Testing 单元测试、端到端 XCUITest、`swift format` 严格校验与通用 arm64 Release 构建。
+
 ## 1.5.0 (10) — 2026-12-22
 
 - 每张卡只保留最新一份自动备份：切换或恢复成功后，清理该卡更早的自动备份。手工备份不受影响。
