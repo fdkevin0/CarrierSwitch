@@ -61,12 +61,9 @@ if [[ -z "$UDID" ]]; then
     exit 1
 fi
 
-# Pre-boot the simulator in the background so cold boot overlaps with package tests.
-(xcrun simctl boot "$UDID" >/dev/null 2>&1 || true) &
-
 if [[ "$RUN_PACKAGE_TESTS" -eq 1 ]]; then
     echo "› Running WQAccess package tests..."
-    swift test --package-path Packages/WQAccess
+    swift test --build-system native --package-path Packages/WQAccess
 fi
 
 XCODEBUILD_ARGS=(
