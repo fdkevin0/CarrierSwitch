@@ -6,19 +6,36 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  tests:
-    name: Build & Test
+  unit-and-build:
+    name: Lint, Unit Tests & Release Build
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/DerivedData
+            Packages/WQAccess/.build
+          key: xcode27-unit-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/EngineTests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
+          restore-keys: |
+            xcode27-unit-
+
       - name: Check Swift formatting & lint
         run: ./Scripts/format.sh --check
-      - name: Run WQAccess package tests & iOS Simulator Full Test Plan
-        run: ./Scripts/test.sh all
+
+      - name: Run WQAccess & iOS Simulator Unit Tests
+        run: ./Scripts/test.sh unit
+
       - name: Build iOS app (generic arm64)
         run: >
           xcodebuild build
@@ -27,4 +44,23 @@ jobs:
           -configuration Release
           -sdk iphoneos
           -destination 'generic/platform=iOS'
+          -derivedDataPath .build/DerivedData
           CODE_SIGNING_ALLOWED=NO
+          COMPILER_INDEX_STORE_ENABLE=NO
+
+  ui-tests:
+    name: UI Tests
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: .build/DerivedData
+          key: xcode27-ui-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/UITests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
+          restore-keys: |
+            xcode27-ui-
+
+      - name: Run iOS Simulator UI Tests
+        run: ./Scripts/test.sh ui

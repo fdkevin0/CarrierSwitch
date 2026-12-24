@@ -3,6 +3,10 @@
     import Foundation
     import WQAccess
 
+    #if canImport(UIKit)
+        import UIKit
+    #endif
+
     enum UITestHarness {
         private static let tempPrefix = "CarrierSwitchUITest-"
 
@@ -21,6 +25,10 @@
             else {
                 return nil
             }
+
+            #if canImport(UIKit)
+                UIView.setAnimationsEnabled(false)
+            #endif
 
             let fm = FileManager.default
             let explicitRoot = environment[UITestLaunch.rootPathKey].flatMap(POSIXPath.init)

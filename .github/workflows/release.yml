@@ -9,22 +9,72 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Release
+  build-and-unit:
+    name: Lint, Unit Tests & Package IPA
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/DerivedData
+            Packages/WQAccess/.build
+          key: xcode27-release-unit-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/EngineTests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
+          restore-keys: |
+            xcode27-release-unit-
+            xcode27-unit-
+
       - name: Check Swift formatting & lint
         run: ./Scripts/format.sh --check
 
-      - name: Run WQAccess package tests & iOS Simulator Full Test Plan
-        run: ./Scripts/test.sh all
+      - name: Run WQAccess & iOS Simulator Unit Tests
+        run: ./Scripts/test.sh unit
 
       - name: Build release packages
         run: |
           ./Scripts/build_ipa.sh
           (cd dist && shasum -a 256 CarrierSwitch.ipa CarrierSwitch-hotd0g-only.ipa CarrierSwitch-trollstore.tipa > SHA256SUMS.txt)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: |
+            dist/CarrierSwitch.ipa
+            dist/CarrierSwitch-hotd0g-only.ipa
+            dist/CarrierSwitch-trollstore.tipa
+            dist/SHA256SUMS.txt
+
+  ui-tests:
+    name: UI Tests
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: .build/DerivedData
+          key: xcode27-release-ui-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/UITests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
+          restore-keys: |
+            xcode27-release-ui-
+            xcode27-ui-
+
+      - name: Run iOS Simulator UI Tests
+        run: ./Scripts/test.sh ui
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-and-unit, ui-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: dist
 
       - name: Publish GitHub Release
         env:

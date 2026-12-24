@@ -38,7 +38,7 @@ TROLLSTORE_APP_ID="${TROLLSTORE_TEAM_ID}.${BUNDLE_ID}"
 echo "› Building Release (arm64) for ${BUNDLE_ID}..."
 if ! xcodebuild -project CarrierSwitch.xcodeproj -scheme CarrierSwitch \
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build > "$LOG" 2>&1; then
+    -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build > "$LOG" 2>&1; then
     tail -80 "$LOG" >&2
     exit 1
 fi
