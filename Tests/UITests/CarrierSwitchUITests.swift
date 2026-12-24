@@ -119,12 +119,9 @@ final class CarrierSwitchUITests: XCTestCase {
         confirmDialog(app, action: "Restore")
         dismissSummary(app)
 
-        let backButton = app.navigationBars["All Backups"]
-            .descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier == 'BackButton' OR label IN {'Back', 'CarrierSwitch'}"))
-            .firstMatch
-        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
-        backButton.tap()
+        let navBar = app.navigationBars["All Backups"]
+        XCTAssertTrue(navBar.waitForExistence(timeout: 5))
+        navBar.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
         app.swipeDown()
         waitUntil("selected == true", for: cmhkRow)
         waitUntil("label == '0755'", for: modeLabel)

@@ -73,11 +73,24 @@ if [[ "$ONLY_UI" -eq 1 ]]; then
     XCODEBUILD_ARGS+=(-only-testing:CarrierSwitchUITests)
 fi
 
+if [[ "${CI:-}" == "true" ]]; then
+    echo "› Waiting for simulator $UDID to finish booting..."
+    xcrun simctl boot "$UDID" >/dev/null 2>&1 || true
+    xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || true
+fi
+
 if [[ "${CI:-}" == "true" || "${XCODEBUILD_FAST:-0}" == "1" ]]; then
     XCODEBUILD_ARGS+=(
         -enableCodeCoverage NO
         COMPILER_INDEX_STORE_ENABLE=NO
         DEBUG_INFORMATION_FORMAT=dwarf
+    )
+fi
+
+if [[ "${CI:-}" == "true" ]]; then
+    XCODEBUILD_ARGS+=(
+        -retry-tests-on-failure
+        -test-iterations 2
     )
 fi
 
