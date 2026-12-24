@@ -13,7 +13,6 @@ TARGETS=(
     CarrierSwitch
     Tests
     Packages/WQAccess/Package.swift
-    Packages/WQAccess/Tests
 )
 
 case "${1:-}" in

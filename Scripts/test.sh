@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Unified test runner for CarrierSwitch.
 # Usage:
-#   ./Scripts/test.sh unit   # WQAccess package tests + iOS Simulator Unit Test Plan
+#   ./Scripts/test.sh unit   # iOS Simulator Unit Test Plan (WQAccessTests + CarrierSwitchTests)
 #   ./Scripts/test.sh ui     # iOS Simulator UI Tests only (CarrierSwitchUITests)
-#   ./Scripts/test.sh all    # WQAccess package tests + Full Test Plan (Unit + UI)
+#   ./Scripts/test.sh all    # iOS Simulator Full Test Plan (WQAccessTests + CarrierSwitchTests + CarrierSwitchUITests)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -11,7 +11,6 @@ cd "$ROOT"
 
 MODE=${1:-all}
 TEST_PLAN=""
-RUN_PACKAGE_TESTS=1
 ONLY_UI=0
 
 case "$MODE" in
@@ -20,7 +19,6 @@ case "$MODE" in
         ;;
     ui)
         TEST_PLAN="Full"
-        RUN_PACKAGE_TESTS=0
         ONLY_UI=1
         ;;
     all)
@@ -59,11 +57,6 @@ UDID=$(resolve_simulator_udid)
 if [[ -z "$UDID" ]]; then
     echo "No available iPhone simulator runtime found." >&2
     exit 1
-fi
-
-if [[ "$RUN_PACKAGE_TESTS" -eq 1 ]]; then
-    echo "› Running WQAccess package tests..."
-    swift test --build-system native --package-path Packages/WQAccess
 fi
 
 XCODEBUILD_ARGS=(

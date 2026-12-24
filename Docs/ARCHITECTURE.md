@@ -38,6 +38,6 @@
 ## 代码规范与测试边界
 
 - `./Scripts/format.sh` / `./Scripts/format.sh --check`：基于 Swift 6 工具链内置 `swift format` 与仓库根目录 `.swift-format` 强制执行标准格式与 lint（禁用分号、单行多声明、强制解包等）。
-- `./Scripts/test.sh unit`：运行 `Packages/WQAccess` Swift Testing 包测试 + `Unit.xctestplan`（iOS Simulator 单元测试，覆盖真实 `#if os(iOS)` 路径）。
-- `./Scripts/test.sh all`：运行 `Packages/WQAccess` 包测试 + `Full.xctestplan`（iOS Simulator 单元测试 + 端到端 UI 冒烟测试）。
+- `./Scripts/test.sh unit`：运行 `Unit.xctestplan`（iOS Simulator 单元测试：`WQAccessTests` + `CarrierSwitchTests`，覆盖真实 `#if os(iOS)` 路径）。
+- `./Scripts/test.sh all`：运行 `Full.xctestplan`（iOS Simulator 单元测试 + `WQAccessTests` + 端到端 UI 冒烟测试）。
 - `.github/workflows/ci.yml`：每次 push / PR 自动执行 `./Scripts/format.sh --check`、`./Scripts/test.sh all` 与通用 arm64 Release 构建。

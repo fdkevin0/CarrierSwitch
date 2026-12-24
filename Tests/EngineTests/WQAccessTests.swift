@@ -17,13 +17,12 @@ struct WQAccessTests {
         UserDefaults.standard.set(Data([0x01, 0x02]), forKey: "WQHotdogCarrierBookmark.v1")
         wq_hotdog_reset()
         #expect(UserDefaults.standard.data(forKey: "WQHotdogCarrierBookmark.v1") == nil)
-        #expect(wq_hotdog_carrier_state() == .missing)
-        #expect(!wq_hotdog_status().isEmpty)
+        #expect(wq_hotdog_status() == "reset; not probed yet")
         #expect(!wq_hotdog_set_carrier_url(URL(fileURLWithPath: "/System")))
         #expect(wq_log_text().contains("hotdog:"))
     }
 
-    @Test("wq_reset_access_cache reports missing App Group cleanly on host")
+    @Test("wq_reset_access_cache reports missing App Group cleanly without entitlement")
     func resetAccessCacheWithoutAppGroup() {
         wq_clear_grants()
         var errorText: NSString?

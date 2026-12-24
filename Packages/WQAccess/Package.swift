@@ -20,10 +20,6 @@ let package = Package(
             cSettings: [
                 .unsafeFlags(["-Wno-deprecated-declarations"])
             ]
-        ),
-        .testTarget(
-            name: "WQAccessTests",
-            dependencies: ["WQAccess"]
-        ),
+        )
     ]
 )

@@ -18,9 +18,7 @@ jobs:
       - name: Restore build cache
         uses: actions/cache@v4
         with:
-          path: |
-            .build/DerivedData
-            Packages/WQAccess/.build
+          path: .build/DerivedData
           key: xcode27-release-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
           restore-keys: |
             xcode27-release-
@@ -29,7 +27,7 @@ jobs:
       - name: Check Swift formatting & lint
         run: ./Scripts/format.sh --check
 
-      - name: Run WQAccess package tests & iOS Simulator Full Test Plan
+      - name: Run iOS Simulator Full Test Plan
         run: ./Scripts/test.sh all
 
       - name: Build release packages
