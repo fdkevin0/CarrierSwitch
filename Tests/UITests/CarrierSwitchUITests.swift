@@ -93,7 +93,10 @@ final class CarrierSwitchUITests: XCTestCase {
         XCTAssertTrue(cmccRow.waitForExistence(timeout: 10))
         waitUntil("selected == true", for: cmccRow)
 
-        app.buttons[AccessibilityID.allBackupsLink].tap()
+        app.swipeUp()
+        let allBackups = app.buttons[AccessibilityID.allBackupsLink]
+        XCTAssertTrue(allBackups.waitForExistence(timeout: 5))
+        allBackups.tap()
 
         let backupRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "backup-row-"))
         XCTAssertTrue(backupRows.firstMatch.waitForExistence(timeout: 5))
@@ -116,6 +119,7 @@ final class CarrierSwitchUITests: XCTestCase {
         dismissSummary(app)
 
         app.navigationBars.buttons["BackButton"].tap()
+        app.swipeDown()
         waitUntil("selected == true", for: cmhkRow)
         waitUntil("label == '0755'", for: modeLabel)
     }
