@@ -14,6 +14,9 @@
   "packages": [
     {
       "kind": "local",
+      "path": "Packages/CarrierSwitchCore",
+    }, {
+      "kind": "local",
       "path": "Packages/WQAccess",
     },
   ],
@@ -24,7 +27,6 @@
       "children": [
         { "path": "<PRODUCTS>/CarrierSwitch.app", "id": "4D61DE9530DB13A700FF6578", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/CarrierSwitchUITests.xctest", "id": "4D7A0CA930DB13AA004F2CB3", "type": "wrapper.cfbundle", "index": false },
-        { "path": "<PRODUCTS>/CarrierSwitchTests.xctest", "id": "4D3925EC30DB179F0053C91E", "type": "wrapper.cfbundle", "index": false },
       ],
     }, {
       "kind": "folder",
@@ -43,7 +45,6 @@
     },
     { "kind": "folder", "path": "CarrierSwitch/Shared", "target-membership": [ "CarrierSwitchUITests" ] },
     { "kind": "folder", "path": "Tests/UITests", "target-membership": [ "CarrierSwitchUITests" ] },
-    { "kind": "folder", "path": "Tests/EngineTests", "target-membership": [ "CarrierSwitchTests" ] },
     { "kind": "folder", "path": "Tests/TestPlans" },
     {
       "kind": "group",
@@ -52,6 +53,7 @@
         { "path": "Config/Signing.xcconfig" },
       ],
     },
+    { "path": "Packages/CarrierSwitchCore" },
   ],
   "targets": [
     {
@@ -66,6 +68,10 @@
       ],
       "package-product-members": [
         {
+          "package": "CarrierSwitchCore",
+          "product-name": "CarrierSwitchCore",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "WQAccess",
           "product-name": "WQAccess",
           "build-phase": { "build-phase": "frameworks" },
@@ -76,7 +82,6 @@
         "CODE_SIGN_ENTITLEMENTS": "CarrierSwitch/CarrierSwitch.entitlements",
         "GCC_TREAT_WARNINGS_AS_ERRORS": "YES",
         "GENERATE_INFOPLIST_FILE": "NO",
-        "HEADER_SEARCH_PATHS": "$(SRCROOT)/CarrierSwitch/Engine",
         "INFOPLIST_FILE": "CarrierSwitch/Info.plist",
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "LD_RUNPATH_SEARCH_PATHS": [
@@ -86,7 +91,6 @@
         "PRODUCT_NAME": "CarrierSwitch",
         "SDKROOT": "iphoneos",
         "SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]": "DEBUG",
-        "SWIFT_OBJC_BRIDGING_HEADER": "CarrierSwitch/CarrierSwitch-Bridging-Header.h",
         "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
         "SWIFT_OPTIMIZATION_LEVEL[config=Release]": "-O",
         "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
@@ -111,28 +115,6 @@
         "SDKROOT": "iphoneos",
         "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
         "TEST_TARGET_NAME": "CarrierSwitch",
-      },
-    }, {
-      "name": "CarrierSwitchTests",
-      "id": "4D3925EB30DB179F0053C91E",
-      "product": "Products/CarrierSwitchTests.xctest",
-      "product-type": "bundle.unit-test",
-      "dependencies": [
-        "CarrierSwitch",
-      ],
-      "build-phases": [
-        "compile-sources",
-        "frameworks",
-      ],
-      "build-settings": {
-        "BUNDLE_LOADER": "$(TEST_HOST)",
-        "GENERATE_INFOPLIST_FILE": "YES",
-        "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
-        "PRODUCT_BUNDLE_IDENTIFIER": "$(CARRIERSWITCH_BUNDLE_ID).tests",
-        "PRODUCT_NAME": "$(TARGET_NAME)",
-        "SDKROOT": "iphoneos",
-        "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
-        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/CarrierSwitch.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CarrierSwitch",
       },
     },
   ],

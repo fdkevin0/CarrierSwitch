@@ -3,7 +3,7 @@ import Foundation
 import Testing
 import WQAccess
 
-@testable import CarrierSwitch
+@testable import CarrierSwitchCore
 
 final class TestWorkspace {
     let root: POSIXPath

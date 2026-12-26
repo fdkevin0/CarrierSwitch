@@ -2,13 +2,13 @@ import Foundation
 import WQAccess
 
 extension CarrierSlot {
-    var title: String {
+    public var title: String {
         String(localized: .commonSimSlot(rawValue))
     }
 }
 
 extension CarrierTarget {
-    var title: String {
+    public var title: String {
         switch self {
         case .cmcc:
             return String(localized: .carrierCmccName)
@@ -21,7 +21,7 @@ extension CarrierTarget {
         }
     }
 
-    var fullName: String {
+    public var fullName: String {
         switch self {
         case .cmcc:
             return String(localized: .carrierCmccName)
@@ -34,7 +34,7 @@ extension CarrierTarget {
         }
     }
 
-    var code: String {
+    public var code: String {
         switch self {
         case .cmcc:
             return "46000"
@@ -47,7 +47,7 @@ extension CarrierTarget {
         }
     }
 
-    var subtitle: String {
+    public var subtitle: String {
         switch self {
         case .cmcc:
             return String(localized: .carrierCmccSubtitle)
@@ -62,7 +62,7 @@ extension CarrierTarget {
 }
 
 extension CarrierDescriptor {
-    var title: String {
+    public var title: String {
         switch self {
         case .known(let target):
             return target.title
@@ -73,7 +73,7 @@ extension CarrierDescriptor {
         }
     }
 
-    var shortName: String {
+    public var shortName: String {
         switch self {
         case .known(let target):
             return target.shortName
@@ -84,7 +84,7 @@ extension CarrierDescriptor {
         }
     }
 
-    var fullName: String {
+    public var fullName: String {
         switch self {
         case .known(let target):
             return target.fullName
@@ -95,7 +95,7 @@ extension CarrierDescriptor {
         }
     }
 
-    var code: String {
+    public var code: String {
         switch self {
         case .known(let target):
             return target.code
@@ -106,7 +106,7 @@ extension CarrierDescriptor {
         }
     }
 
-    var summary: String {
+    public var summary: String {
         switch self {
         case .known, .custom:
             return "\(fullName) (\(code))"
@@ -117,11 +117,11 @@ extension CarrierDescriptor {
 }
 
 extension OperationSummary {
-    var title: String {
+    public var title: String {
         isRestore ? String(localized: .summaryRestoredTitle) : String(localized: .summarySwitchedTitle)
     }
 
-    var message: String {
+    public var message: String {
         let name = CarrierDescriptor.describe(resultingTarget).fullName
         return isRestore
             ? String(localized: .summaryRestoredMessage(slot.title, name))
@@ -130,7 +130,7 @@ extension OperationSummary {
 }
 
 extension LinkState {
-    var localizedTitle: String {
+    public var localizedTitle: String {
         switch self {
         case .missing:
             return String(localized: .linkKindMissing)
@@ -147,7 +147,7 @@ extension LinkState {
 }
 
 extension BackupItem.Kind {
-    var localizedTitle: String {
+    public var localizedTitle: String {
         switch self {
         case .automatic:
             return String(localized: .backupKindAutomatic)
@@ -158,7 +158,7 @@ extension BackupItem.Kind {
 }
 
 extension DirectoryDiagnostics {
-    var formattedLines: [String] {
+    public var formattedLines: [String] {
         var lines: [String] = []
         if let owner = directoryOwnerUID, let flags = directoryFlags {
             lines.append("directoryOwner: uid=\(owner), appUid=\(appUID)")
@@ -175,7 +175,7 @@ extension DirectoryDiagnostics {
 }
 
 extension BackupDeleteFailure {
-    var localizedMessage: String {
+    public var localizedMessage: String {
         let detail: String
         switch reason {
         case .posix(let err):
@@ -188,7 +188,7 @@ extension BackupDeleteFailure {
 }
 
 extension EngineError {
-    var localizedMessage: String {
+    public var localizedMessage: String {
         switch self {
         case .invalidBackupName(let name):
             return Self.withOptionalDetail(String(localized: .errorInvalidBackupName), name)
@@ -235,7 +235,7 @@ extension EngineError {
 }
 
 extension EngineError.IOFailure {
-    var localizedBase: String {
+    public var localizedBase: String {
         switch self {
         case .updatePermissions:
             return String(localized: .errorIoUpdatePermissions)
@@ -252,7 +252,7 @@ extension EngineError.IOFailure {
 }
 
 extension EngineWarning {
-    var localizedMessage: String {
+    public var localizedMessage: String {
         switch self {
         case .unverifiedTarget(let err):
             return String(localized: .warningUnverifiedTarget(CarrierEngine.posixErrorDescription(err)))
@@ -273,7 +273,7 @@ extension EngineWarning {
 }
 
 extension EngineOutcome {
-    var formattedFailure: String {
+    public var formattedFailure: String {
         var parts = [failure?.error.localizedMessage ?? String(localized: .errorOperationFailed)]
         if let rollback = failure?.rollback {
             switch rollback {
@@ -297,7 +297,7 @@ extension EngineOutcome {
 
 @MainActor
 extension CarrierSwitchModel {
-    var autoDetectionMessage: String {
+    public var autoDetectionMessage: String {
         guard let detection = slotDetection else {
             return String(localized: .homeDetectingDataSim)
         }
@@ -308,14 +308,14 @@ extension CarrierSwitchModel {
         return String(localized: .homeDataSimActive(slot.title, carrierTitle))
     }
 
-    var autoDetectionDetail: String {
+    public var autoDetectionDetail: String {
         guard let detection = slotDetection else {
             return ""
         }
         return detection.detail.isEmpty ? detection.source : "\(detection.source): \(detection.detail)"
     }
 
-    func switchConfirmationMessage(for target: CarrierTarget) -> String {
+    public func switchConfirmationMessage(for target: CarrierTarget) -> String {
         let locked = DirectoryMode.locked.octalString
         var lines = [
             String(
@@ -336,7 +336,7 @@ extension CarrierSwitchModel {
         return lines.joined(separator: "\n")
     }
 
-    func restoreConfirmationMessage(for item: BackupItem) -> String {
+    public func restoreConfirmationMessage(for item: BackupItem) -> String {
         String(
             localized: .confirmRestoreMessage(
                 selectedSlot.title,
@@ -346,7 +346,7 @@ extension CarrierSwitchModel {
         )
     }
 
-    var diagnosticRows: [DiagnosticRow] {
+    public var diagnosticRows: [DiagnosticRow] {
         var rows: [DiagnosticRow] = []
         if let status {
             let permissions =
@@ -365,7 +365,7 @@ extension CarrierSwitchModel {
 
             rows += [
                 DiagnosticRow(
-                    String(localized: .diagRowFileAccess),
+                    DiagnosticRow.fileAccessTitle,
                     status.accessReady ? String(localized: .commonReady) : String(localized: .commonUnavailable),
                     tone: status.accessReady ? .positive : .warning
                 ),

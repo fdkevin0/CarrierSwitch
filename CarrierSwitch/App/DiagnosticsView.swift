@@ -1,3 +1,4 @@
+import CarrierSwitchCore
 import SwiftUI
 
 struct DiagnosticsView: View {
@@ -12,7 +13,7 @@ struct DiagnosticsView: View {
                     LabeledContent {
                         ProgressView()
                     } label: {
-                        Text(.diagRowFileAccess)
+                        Text(DiagnosticRow.fileAccessTitle)
                     }
                 }
                 ForEach(model.diagnosticRows) { row in

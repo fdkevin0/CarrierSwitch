@@ -1,12 +1,12 @@
 import Darwin
 import Foundation
 
-struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
-    let rawValue: String
+public struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
 
-    var description: String { rawValue }
+    public var description: String { rawValue }
 
-    init?(_ raw: String) {
+    public init?(_ raw: String) {
         guard !raw.isEmpty, raw.hasPrefix("/"), !raw.contains("\0") else {
             return nil
         }
@@ -25,7 +25,7 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         self.rawValue = rawValue
     }
 
-    static func constant(_ literal: StaticString) -> POSIXPath {
+    public static func constant(_ literal: StaticString) -> POSIXPath {
         let value = "\(literal)"
         guard let parsed = POSIXPath(value) else {
             preconditionFailure("Invalid constant POSIXPath: \(value)")
@@ -33,7 +33,7 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         return parsed
     }
 
-    static func isValidComponent(_ component: String) -> Bool {
+    public static func isValidComponent(_ component: String) -> Bool {
         !component.isEmpty
             && !component.contains("/")
             && !component.contains("\0")
@@ -41,7 +41,7 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
             && component != ".."
     }
 
-    var parent: POSIXPath {
+    public var parent: POSIXPath {
         guard rawValue != "/", let slash = rawValue.lastIndex(of: "/") else {
             return POSIXPath(validated: "/")
         }
@@ -51,14 +51,14 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         return POSIXPath(validated: String(rawValue[..<slash]))
     }
 
-    var lastComponent: String {
+    public var lastComponent: String {
         guard rawValue != "/", let slash = rawValue.lastIndex(of: "/") else {
             return "/"
         }
         return String(rawValue[rawValue.index(after: slash)...])
     }
 
-    func appending(_ component: String) -> POSIXPath? {
+    public func appending(_ component: String) -> POSIXPath? {
         guard Self.isValidComponent(component) else {
             return nil
         }
@@ -66,7 +66,7 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         return POSIXPath(validated: joined)
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
         guard let parsed = POSIXPath(raw) else {
@@ -75,110 +75,110 @@ struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         self = parsed
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
     }
 }
 
-enum CarrierPaths {
-    static let bundleLinks = POSIXPath.constant("/private/var/mobile/Library/Carrier Bundles/BundleLinks")
-    static let carrier1 = "Carrier1Bundle.bundle"
-    static let carrier2 = "Carrier2Bundle.bundle"
+public enum CarrierPaths {
+    public static let bundleLinks = POSIXPath.constant("/private/var/mobile/Library/Carrier Bundles/BundleLinks")
+    public static let carrier1 = "Carrier1Bundle.bundle"
+    public static let carrier2 = "Carrier2Bundle.bundle"
 }
 
-struct DirectoryMode: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
-    static let writable = DirectoryMode(rawValue: 0o755)
-    static let locked = DirectoryMode(rawValue: 0o555)
+public struct DirectoryMode: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public static let writable = DirectoryMode(rawValue: 0o755)
+    public static let locked = DirectoryMode(rawValue: 0o555)
 
-    let rawValue: UInt32
+    public let rawValue: UInt32
 
-    init(rawValue: UInt32) {
+    public init(rawValue: UInt32) {
         self.rawValue = rawValue & 0o7777
     }
 
-    init(posixMode: mode_t) {
+    public init(posixMode: mode_t) {
         self.rawValue = UInt32(posixMode) & 0o7777
     }
 
-    var permissionBits: DirectoryMode {
+    public var permissionBits: DirectoryMode {
         DirectoryMode(rawValue: rawValue & 0o777)
     }
 
-    var isLocked: Bool {
+    public var isLocked: Bool {
         (rawValue & 0o222) == 0
     }
 
-    var unlocked: DirectoryMode {
+    public var unlocked: DirectoryMode {
         DirectoryMode(rawValue: permissionBits.rawValue | UInt32(S_IWUSR))
     }
 
-    var sanitizedRestoreTarget: DirectoryMode {
+    public var sanitizedRestoreTarget: DirectoryMode {
         let bits = permissionBits
         return bits.rawValue == 0 ? .writable : bits
     }
 
-    var octalString: String {
+    public var octalString: String {
         String(format: "%04o", rawValue)
     }
 
-    var description: String { octalString }
+    public var description: String { octalString }
 
-    func appliedTo(existingMode: mode_t) -> mode_t {
+    public func appliedTo(existingMode: mode_t) -> mode_t {
         mode_t((UInt32(existingMode) & 0o7000) | (rawValue & 0o777))
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         self.init(rawValue: try container.decode(UInt32.self))
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
     }
 }
 
-enum CarrierSlot: Int, CaseIterable, Identifiable, Codable, Sendable {
+public enum CarrierSlot: Int, CaseIterable, Identifiable, Codable, Sendable {
     case one = 1
     case two = 2
 
-    var id: Int { rawValue }
+    public var id: Int { rawValue }
 
-    var other: CarrierSlot {
+    public var other: CarrierSlot {
         self == .one ? .two : .one
     }
 
-    var linkName: String {
+    public var linkName: String {
         self == .one ? CarrierPaths.carrier1 : CarrierPaths.carrier2
     }
 }
 
-enum BackupNaming {
-    static func isValidName(_ name: String) -> Bool {
+public enum BackupNaming {
+    public static func isValidName(_ name: String) -> Bool {
         POSIXPath.isValidComponent(name)
     }
 
-    static func makeSwitchBackupName(for slot: CarrierSlot, date: Date = Date()) -> String {
+    public static func makeSwitchBackupName(for slot: CarrierSlot, date: Date = Date()) -> String {
         let stamp = formatTimestamp(date)
         let suffix = UUID().uuidString.prefix(6)
         return "\(slot.linkName).carrierswitch-\(stamp)-\(suffix).bak"
     }
 
-    static func makeReplacedBackupName(for slot: CarrierSlot, date: Date = Date()) -> String {
+    public static func makeReplacedBackupName(for slot: CarrierSlot, date: Date = Date()) -> String {
         let stamp = formatTimestamp(date)
         let suffix = UUID().uuidString.prefix(6)
         return "\(slot.linkName).carrierswitch.replaced-\(stamp)-\(suffix)"
     }
 
-    static func kind(of name: String, for slot: CarrierSlot) -> BackupItem.Kind {
+    public static func kind(of name: String, for slot: CarrierSlot) -> BackupItem.Kind {
         let link = slot.linkName
         let isSwitchBackup = name.hasPrefix("\(link).carrierswitch-") && name.hasSuffix(".bak")
         let isReplacedBackup = name.hasPrefix("\(link).carrierswitch.replaced-")
         return (isSwitchBackup || isReplacedBackup) ? .automatic : .manual
     }
 
-    static func isAutomatic(_ name: String, for slot: CarrierSlot) -> Bool {
+    public static func isAutomatic(_ name: String, for slot: CarrierSlot) -> Bool {
         kind(of: name, for: slot) == .automatic
     }
 
@@ -197,41 +197,41 @@ enum BackupNaming {
     }
 }
 
-enum TargetResolution: Equatable, Sendable {
+public enum TargetResolution: Equatable, Sendable {
     case directory
     case otherFile
     case unreadable
 }
 
-enum LinkState: Equatable, Sendable {
+public enum LinkState: Equatable, Sendable {
     case missing
     case symbolicLink(target: String, resolution: TargetResolution)
     case directory
     case regularFile
     case other
 
-    var target: String? {
+    public var target: String? {
         if case .symbolicLink(let target, _) = self {
             return target
         }
         return nil
     }
 
-    var isSymbolicLink: Bool {
+    public var isSymbolicLink: Bool {
         if case .symbolicLink = self {
             return true
         }
         return false
     }
 
-    var targetExists: Bool {
+    public var targetExists: Bool {
         if case .symbolicLink(_, let resolution) = self {
             return resolution != .unreadable
         }
         return false
     }
 
-    var targetIsDirectory: Bool {
+    public var targetIsDirectory: Bool {
         if case .symbolicLink(_, .directory) = self {
             return true
         }
@@ -239,12 +239,12 @@ enum LinkState: Equatable, Sendable {
     }
 }
 
-enum ResolvedTarget: Equatable, Sendable {
+public enum ResolvedTarget: Equatable, Sendable {
     case verified(POSIXPath)
     case unverified(POSIXPath, errno: Int32)
     case missing
 
-    var path: POSIXPath? {
+    public var path: POSIXPath? {
         switch self {
         case .verified(let path), .unverified(let path, _):
             return path
@@ -254,18 +254,18 @@ enum ResolvedTarget: Equatable, Sendable {
     }
 }
 
-struct BackupDeleteFailure: Equatable, Sendable {
-    enum Reason: Equatable, Sendable {
+public struct BackupDeleteFailure: Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
         case posix(Int32)
         case notSymlink
     }
 
-    let name: String
-    let reason: Reason
+    public let name: String
+    public let reason: Reason
 }
 
-enum EngineError: Error, Equatable, Sendable {
-    enum IOFailure: Equatable, Sendable {
+public enum EngineError: Error, Equatable, Sendable {
+    public enum IOFailure: Equatable, Sendable {
         case updatePermissions
         case createSymlink
         case backupLink
@@ -288,7 +288,7 @@ enum EngineError: Error, Equatable, Sendable {
     case partialDelete(deleted: Int, failures: [BackupDeleteFailure])
 }
 
-enum EngineWarning: Equatable, Sendable {
+public enum EngineWarning: Equatable, Sendable {
     case unverifiedTarget(errno: Int32)
     case lockDirectoryFailed(errno: Int32)
     case restorePermissionsFailed(errno: Int32)
@@ -298,40 +298,40 @@ enum EngineWarning: Equatable, Sendable {
     case oldBackupRemovalFailed(name: String, errno: Int32)
 }
 
-enum RollbackState: Equatable, Sendable {
+public enum RollbackState: Equatable, Sendable {
     case notAttempted
     case succeeded
     case failed
 }
 
-struct BackupItem: Equatable, Identifiable, Sendable {
-    enum Kind: Equatable, Sendable {
+public struct BackupItem: Equatable, Identifiable, Sendable {
+    public enum Kind: Equatable, Sendable {
         case automatic
         case manual
     }
 
-    var id: String { name }
-    let name: String
-    let target: String
-    let kind: Kind
-    let savedAt: Date
+    public var id: String { name }
+    public let name: String
+    public let target: String
+    public let kind: Kind
+    public let savedAt: Date
 
-    var isAutomatic: Bool { kind == .automatic }
+    public var isAutomatic: Bool { kind == .automatic }
 }
 
-enum DirectoryAccess: Equatable, Sendable {
+public enum DirectoryAccess: Equatable, Sendable {
     case ready(mode: DirectoryMode)
     case unavailable(exists: Bool, mode: DirectoryMode?, error: EngineError)
 }
 
-struct WorkspaceStatus: Equatable, Sendable {
-    let directory: POSIXPath
-    let slot: CarrierSlot
-    let access: DirectoryAccess
-    let linkState: LinkState
-    let backups: [BackupItem]
+public struct WorkspaceStatus: Equatable, Sendable {
+    public let directory: POSIXPath
+    public let slot: CarrierSlot
+    public let access: DirectoryAccess
+    public let linkState: LinkState
+    public let backups: [BackupItem]
 
-    var directoryExists: Bool {
+    public var directoryExists: Bool {
         switch access {
         case .ready:
             return true
@@ -340,21 +340,21 @@ struct WorkspaceStatus: Equatable, Sendable {
         }
     }
 
-    var accessReady: Bool {
+    public var accessReady: Bool {
         if case .ready = access {
             return true
         }
         return false
     }
 
-    var accessError: EngineError? {
+    public var accessError: EngineError? {
         if case .unavailable(_, _, let error) = access {
             return error
         }
         return nil
     }
 
-    var directoryMode: DirectoryMode? {
+    public var directoryMode: DirectoryMode? {
         switch access {
         case .ready(let mode):
             return mode
@@ -363,23 +363,23 @@ struct WorkspaceStatus: Equatable, Sendable {
         }
     }
 
-    var directoryLocked: Bool {
+    public var directoryLocked: Bool {
         accessReady && (directoryMode?.isLocked ?? false)
     }
 
-    var directoryModeString: String {
+    public var directoryModeString: String {
         directoryMode?.octalString ?? "—"
     }
 
-    var linkTarget: String? {
+    public var linkTarget: String? {
         linkState.target
     }
 
-    var isLinkHealthy: Bool {
+    public var isLinkHealthy: Bool {
         accessReady && linkState.isSymbolicLink
     }
 
-    static func unavailable(
+    public static func unavailable(
         directory: POSIXPath,
         slot: CarrierSlot,
         exists: Bool = false,
@@ -396,67 +396,67 @@ struct WorkspaceStatus: Equatable, Sendable {
     }
 }
 
-struct DirectoryDiagnostics: Equatable, Sendable {
-    let directoryOwnerUID: uid_t?
-    let directoryFlags: UInt32?
-    let appUID: uid_t
-    let linkOwnerUID: uid_t?
-    let linkFlags: UInt32?
+public struct DirectoryDiagnostics: Equatable, Sendable {
+    public let directoryOwnerUID: uid_t?
+    public let directoryFlags: UInt32?
+    public let appUID: uid_t
+    public let linkOwnerUID: uid_t?
+    public let linkFlags: UInt32?
 }
 
-struct EngineFailure: Error, Equatable, Sendable {
-    let error: EngineError
-    let rollback: RollbackState
+public struct EngineFailure: Error, Equatable, Sendable {
+    public let error: EngineError
+    public let rollback: RollbackState
 
-    init(_ error: EngineError, rollback: RollbackState = .notAttempted) {
+    public init(_ error: EngineError, rollback: RollbackState = .notAttempted) {
         self.error = error
         self.rollback = rollback
     }
 }
 
-struct SwitchSuccess: Equatable, Sendable {
-    let previousTarget: String
-    let target: POSIXPath
-    let createdBackupName: String
+public struct SwitchSuccess: Equatable, Sendable {
+    public let previousTarget: String
+    public let target: POSIXPath
+    public let createdBackupName: String
 }
 
-struct RestoreSuccess: Equatable, Sendable {
-    let restoredBackupName: String
-    let previousTarget: String?
-    let target: String
-    let savedPreviousAs: String?
+public struct RestoreSuccess: Equatable, Sendable {
+    public let restoredBackupName: String
+    public let previousTarget: String?
+    public let target: String
+    public let savedPreviousAs: String?
 }
 
-struct DeleteSuccess: Equatable, Sendable {
-    let deletedCount: Int
+public struct DeleteSuccess: Equatable, Sendable {
+    public let deletedCount: Int
 }
 
-struct EngineOutcome<Value: Equatable & Sendable>: Equatable, Sendable {
-    let result: Result<Value, EngineFailure>
-    let status: WorkspaceStatus
-    let directoryModeBefore: DirectoryMode?
-    let warnings: [EngineWarning]
+public struct EngineOutcome<Value: Equatable & Sendable>: Equatable, Sendable {
+    public let result: Result<Value, EngineFailure>
+    public let status: WorkspaceStatus
+    public let directoryModeBefore: DirectoryMode?
+    public let warnings: [EngineWarning]
 
-    var value: Value? {
+    public var value: Value? {
         if case .success(let value) = result {
             return value
         }
         return nil
     }
 
-    var failure: EngineFailure? {
+    public var failure: EngineFailure? {
         if case .failure(let failure) = result {
             return failure
         }
         return nil
     }
 
-    var error: EngineError? { failure?.error }
-    var isSuccess: Bool { failure == nil }
-    var directoryModeAfter: DirectoryMode? { status.directoryMode }
-    var lockedAfter: Bool { status.directoryLocked }
+    public var error: EngineError? { failure?.error }
+    public var isSuccess: Bool { failure == nil }
+    public var directoryModeAfter: DirectoryMode? { status.directoryMode }
+    public var lockedAfter: Bool { status.directoryLocked }
 
-    init(
+    public init(
         result: Result<Value, EngineFailure>,
         status: WorkspaceStatus,
         modeBefore: DirectoryMode? = nil,

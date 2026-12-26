@@ -1,3 +1,4 @@
+import CarrierTelephony
 import Foundation
 import Observation
 import WQAccess
@@ -6,15 +7,15 @@ import WQAccess
     import UIKit
 #endif
 
-enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
+public enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
     case cmcc
     case cmhk
     case ctm
     case nonPublic
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var defaultPaths: [POSIXPath] {
+    public var defaultPaths: [POSIXPath] {
         switch self {
         case .cmcc:
             return [
@@ -38,7 +39,7 @@ enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var shortName: String {
+    public var shortName: String {
         switch self {
         case .cmcc:
             return "CMCC"
@@ -51,11 +52,11 @@ enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var primaryBundleFileName: String {
+    public var primaryBundleFileName: String {
         defaultPaths.last?.lastComponent ?? ""
     }
 
-    static func from(path: String?) -> CarrierTarget? {
+    public static func from(path: String?) -> CarrierTarget? {
         guard let component = lastComponent(of: path) else {
             return nil
         }
@@ -64,7 +65,7 @@ enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static func lastComponent(of path: String?) -> String? {
+    public static func lastComponent(of path: String?) -> String? {
         guard let path, !path.isEmpty else {
             return nil
         }
@@ -75,12 +76,12 @@ enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum CarrierDescriptor: Equatable, Sendable {
+public enum CarrierDescriptor: Equatable, Sendable {
     case known(CarrierTarget)
     case custom(String)
     case unknown
 
-    static func describe(_ path: String?) -> CarrierDescriptor {
+    public static func describe(_ path: String?) -> CarrierDescriptor {
         if let target = CarrierTarget.from(path: path) {
             return .known(target)
         }
@@ -91,34 +92,46 @@ enum CarrierDescriptor: Equatable, Sendable {
     }
 }
 
-struct BackupRecord: Codable, Equatable, Sendable {
-    let name: String
-    let originalDirectoryMode: DirectoryMode
-    let createdAt: Date
-    let slot: CarrierSlot
+public struct BackupRecord: Codable, Equatable, Sendable {
+    public let name: String
+    public let originalDirectoryMode: DirectoryMode
+    public let createdAt: Date
+    public let slot: CarrierSlot
+
+    public init(name: String, originalDirectoryMode: DirectoryMode, createdAt: Date, slot: CarrierSlot) {
+        self.name = name
+        self.originalDirectoryMode = originalDirectoryMode
+        self.createdAt = createdAt
+        self.slot = slot
+    }
 }
 
-struct ModelAlert: Identifiable, Equatable {
-    let id = UUID()
-    let title: String
-    let message: String
+public struct ModelAlert: Identifiable, Equatable {
+    public let id = UUID()
+    public let title: String
+    public let message: String
+
+    public init(title: String, message: String) {
+        self.title = title
+        self.message = message
+    }
 }
 
-struct OperationSummary: Identifiable, Equatable {
-    enum Kind: Equatable {
+public struct OperationSummary: Identifiable, Equatable {
+    public enum Kind: Equatable {
         case switched(savedBackup: String)
         case restored(restoredBackup: String, savedPreviousAs: String?)
     }
 
-    let id = UUID()
-    let kind: Kind
-    let slot: CarrierSlot
-    let previousTarget: String?
-    let resultingTarget: String
-    let directoryModeAfter: DirectoryMode?
-    let warnings: [String]
+    public let id = UUID()
+    public let kind: Kind
+    public let slot: CarrierSlot
+    public let previousTarget: String?
+    public let resultingTarget: String
+    public let directoryModeAfter: DirectoryMode?
+    public let warnings: [String]
 
-    init(slot: CarrierSlot, outcome: EngineOutcome<SwitchSuccess>, success: SwitchSuccess) {
+    public init(slot: CarrierSlot, outcome: EngineOutcome<SwitchSuccess>, success: SwitchSuccess) {
         self.kind = .switched(savedBackup: success.createdBackupName)
         self.slot = slot
         self.previousTarget = success.previousTarget
@@ -127,7 +140,7 @@ struct OperationSummary: Identifiable, Equatable {
         self.warnings = outcome.warnings.map(\.localizedMessage)
     }
 
-    init(slot: CarrierSlot, outcome: EngineOutcome<RestoreSuccess>, success: RestoreSuccess) {
+    public init(slot: CarrierSlot, outcome: EngineOutcome<RestoreSuccess>, success: RestoreSuccess) {
         self.kind = .restored(
             restoredBackup: success.restoredBackupName,
             savedPreviousAs: success.savedPreviousAs
@@ -139,41 +152,45 @@ struct OperationSummary: Identifiable, Equatable {
         self.warnings = outcome.warnings.map(\.localizedMessage)
     }
 
-    var isRestore: Bool {
+    public var isRestore: Bool {
         if case .restored = kind {
             return true
         }
         return false
     }
 
-    var before: String {
+    public var before: String {
         CarrierDescriptor.describe(previousTarget).summary
     }
 
-    var after: String {
+    public var after: String {
         CarrierDescriptor.describe(resultingTarget).summary
     }
 
-    var directoryModeString: String {
+    public var directoryModeString: String {
         directoryModeAfter?.octalString ?? "—"
     }
 }
 
-struct DiagnosticRow: Identifiable, Equatable {
-    enum Tone: Equatable {
+public struct DiagnosticRow: Identifiable, Equatable {
+    public enum Tone: Equatable {
         case neutral
         case positive
         case warning
         case muted
     }
 
-    var id: String { title }
-    let title: String
-    let value: String
-    let tone: Tone
-    let monospaced: Bool
+    public static var fileAccessTitle: String {
+        String(localized: .diagRowFileAccess)
+    }
 
-    init(_ title: String, _ value: String, tone: Tone = .neutral, mono: Bool = false) {
+    public var id: String { title }
+    public let title: String
+    public let value: String
+    public let tone: Tone
+    public let monospaced: Bool
+
+    public init(_ title: String, _ value: String, tone: Tone = .neutral, mono: Bool = false) {
         self.title = title
         self.value = value
         self.tone = tone
@@ -181,12 +198,18 @@ struct DiagnosticRow: Identifiable, Equatable {
     }
 }
 
-struct DataSlotDetection: Equatable, Sendable {
-    let slot: CarrierSlot?
-    let source: String
-    let detail: String
+public struct DataSlotDetection: Equatable, Sendable {
+    public let slot: CarrierSlot?
+    public let source: String
+    public let detail: String
 
-    static func slot(fromServiceID serviceID: String) -> CarrierSlot? {
+    public init(slot: CarrierSlot?, source: String, detail: String) {
+        self.slot = slot
+        self.source = source
+        self.detail = detail
+    }
+
+    public static func slot(fromServiceID serviceID: String) -> CarrierSlot? {
         guard serviceID.count == 16,
             serviceID.allSatisfy(\.isHexDigit),
             let value = Int(serviceID.dropFirst(8), radix: 16)
@@ -196,7 +219,7 @@ struct DataSlotDetection: Equatable, Sendable {
         return CarrierSlot(rawValue: value)
     }
 
-    static func system() -> DataSlotDetection {
+    public static func system() -> DataSlotDetection {
         #if os(iOS)
             let raw = CSDetectActiveDataSlot()
             if let slot = CarrierSlot(rawValue: raw.slot) {
@@ -212,14 +235,28 @@ struct DataSlotDetection: Equatable, Sendable {
     }
 }
 
-struct AccessSnapshot: Equatable, Sendable {
-    let worseQueryAvailable: Bool
-    let appGroup: String?
-    let hotdogStatus: String
-    let hotdogCarrierState: WQHotdogCarrierState
-    let logTail: String
+public struct AccessSnapshot: Equatable, Sendable {
+    public let worseQueryAvailable: Bool
+    public let appGroup: String?
+    public let hotdogStatus: String
+    public let hotdogCarrierState: WQHotdogCarrierState
+    public let logTail: String
 
-    static func capture(maxLogLines: Int = 80) -> AccessSnapshot {
+    public init(
+        worseQueryAvailable: Bool,
+        appGroup: String?,
+        hotdogStatus: String,
+        hotdogCarrierState: WQHotdogCarrierState,
+        logTail: String
+    ) {
+        self.worseQueryAvailable = worseQueryAvailable
+        self.appGroup = appGroup
+        self.hotdogStatus = hotdogStatus
+        self.hotdogCarrierState = hotdogCarrierState
+        self.logTail = logTail
+    }
+
+    public static func capture(maxLogLines: Int = 80) -> AccessSnapshot {
         let rawLog = wq_log_text()
         let tail =
             rawLog.isEmpty
@@ -236,21 +273,25 @@ struct AccessSnapshot: Equatable, Sendable {
     }
 }
 
-struct AccessCacheResetError: Error, Equatable, Sendable {
-    let detail: String?
+public struct AccessCacheResetError: Error, Equatable, Sendable {
+    public let detail: String?
+
+    public init(detail: String?) {
+        self.detail = detail
+    }
 }
 
-struct FeedbackEvent: Equatable {
-    enum Kind: Equatable {
+public struct FeedbackEvent: Equatable {
+    public enum Kind: Equatable {
         case success
         case error
         case selection
     }
 
-    let id = UUID()
-    let kind: Kind
+    public let id = UUID()
+    public let kind: Kind
 
-    init(_ kind: Kind) {
+    public init(_ kind: Kind) {
         self.kind = kind
     }
 }
@@ -263,15 +304,15 @@ private actor SerialEngineRunner {
 
 @Observable
 @MainActor
-final class CarrierSwitchModel {
-    enum Activity: Equatable {
+public final class CarrierSwitchModel {
+    public enum Activity: Equatable {
         case idle
         case refreshing
         case switching(CarrierTarget)
         case working
 
-        var isRefreshing: Bool { self == .refreshing }
-        var isWorking: Bool {
+        public var isRefreshing: Bool { self == .refreshing }
+        public var isWorking: Bool {
             switch self {
             case .switching, .working:
                 return true
@@ -279,7 +320,7 @@ final class CarrierSwitchModel {
                 return false
             }
         }
-        var switchingTarget: CarrierTarget? {
+        public var switchingTarget: CarrierTarget? {
             if case .switching(let target) = self {
                 return target
             }
@@ -287,17 +328,35 @@ final class CarrierSwitchModel {
         }
     }
 
-    struct Environment: Sendable {
-        var targetPaths: @Sendable (CarrierTarget) -> [POSIXPath]
-        var detectDataSlot: @Sendable () -> DataSlotDetection
-        var deviceDescription: String
-        var dataServiceIdentifier: @Sendable () -> String?
-        var captureAccessSnapshot: @Sendable (Int) -> AccessSnapshot
-        var setTransferFolder: @Sendable (URL) -> Bool
-        var resetAccessCache: @Sendable () -> Result<Void, AccessCacheResetError>
+    public struct Environment: Sendable {
+        public var targetPaths: @Sendable (CarrierTarget) -> [POSIXPath]
+        public var detectDataSlot: @Sendable () -> DataSlotDetection
+        public var deviceDescription: String
+        public var dataServiceIdentifier: @Sendable () -> String?
+        public var captureAccessSnapshot: @Sendable (Int) -> AccessSnapshot
+        public var setTransferFolder: @Sendable (URL) -> Bool
+        public var resetAccessCache: @Sendable () -> Result<Void, AccessCacheResetError>
+
+        public init(
+            targetPaths: @escaping @Sendable (CarrierTarget) -> [POSIXPath],
+            detectDataSlot: @escaping @Sendable () -> DataSlotDetection,
+            deviceDescription: String,
+            dataServiceIdentifier: @escaping @Sendable () -> String?,
+            captureAccessSnapshot: @escaping @Sendable (Int) -> AccessSnapshot,
+            setTransferFolder: @escaping @Sendable (URL) -> Bool,
+            resetAccessCache: @escaping @Sendable () -> Result<Void, AccessCacheResetError>
+        ) {
+            self.targetPaths = targetPaths
+            self.detectDataSlot = detectDataSlot
+            self.deviceDescription = deviceDescription
+            self.dataServiceIdentifier = dataServiceIdentifier
+            self.captureAccessSnapshot = captureAccessSnapshot
+            self.setTransferFolder = setTransferFolder
+            self.resetAccessCache = resetAccessCache
+        }
 
         @MainActor
-        static func live() -> Environment {
+        public static func live() -> Environment {
             let device: String
             #if canImport(UIKit)
                 device = "iOS \(UIDevice.current.systemVersion) (\(UIDevice.current.model))"
@@ -342,15 +401,15 @@ final class CarrierSwitchModel {
         }
     }
 
-    private(set) var statusBySlot: [CarrierSlot: WorkspaceStatus] = [:]
-    private(set) var accessSnapshot: AccessSnapshot?
-    private(set) var activity: Activity = .idle
-    private(set) var backupRecords: [CarrierSlot: BackupRecord] = [:]
-    private(set) var selectedSlot: CarrierSlot = .one
-    private(set) var slotDetection: DataSlotDetection?
-    private(set) var feedbackEvent: FeedbackEvent?
+    public private(set) var statusBySlot: [CarrierSlot: WorkspaceStatus] = [:]
+    public private(set) var accessSnapshot: AccessSnapshot?
+    public private(set) var activity: Activity = .idle
+    public private(set) var backupRecords: [CarrierSlot: BackupRecord] = [:]
+    public private(set) var selectedSlot: CarrierSlot = .one
+    public private(set) var slotDetection: DataSlotDetection?
+    public private(set) var feedbackEvent: FeedbackEvent?
 
-    var lockAfterSwitch = true {
+    public var lockAfterSwitch = true {
         didSet {
             if lockAfterSwitch != oldValue {
                 defaults?.set(lockAfterSwitch, forKey: Key.lock)
@@ -358,8 +417,8 @@ final class CarrierSwitchModel {
         }
     }
 
-    var alert: ModelAlert?
-    var operationSummary: OperationSummary?
+    public var alert: ModelAlert?
+    public var operationSummary: OperationSummary?
 
     @ObservationIgnored private let runner = SerialEngineRunner()
     @ObservationIgnored private let engine: CarrierEngine
@@ -375,7 +434,7 @@ final class CarrierSwitchModel {
         static let lock = "carrierswitch.lockAfterSwitch.v1"
     }
 
-    init(
+    public init(
         engine: CarrierEngine = CarrierEngine(),
         defaults: UserDefaults? = .standard,
         initialBackupRecords: [CarrierSlot: BackupRecord]? = nil,
@@ -406,33 +465,33 @@ final class CarrierSwitchModel {
 
     // MARK: - Derived State
 
-    var directory: POSIXPath { engine.directory }
-    var deviceDescription: String { environment.deviceDescription }
-    var isRefreshing: Bool { activity.isRefreshing }
-    var isWorking: Bool { activity.isWorking }
-    var switchingTarget: CarrierTarget? { activity.switchingTarget }
-    var status: WorkspaceStatus? { statusBySlot[selectedSlot] }
-    var currentTarget: CarrierTarget? { CarrierTarget.from(path: status?.linkTarget) }
-    var currentDescriptor: CarrierDescriptor { CarrierDescriptor.describe(status?.linkTarget) }
-    var isDirectoryLocked: Bool { status?.directoryLocked ?? false }
-    var backups: [BackupItem] { status?.backups ?? [] }
-    var backupRecord: BackupRecord? { backupRecords[selectedSlot] }
-    var activeBackup: BackupItem? {
+    public var directory: POSIXPath { engine.directory }
+    public var deviceDescription: String { environment.deviceDescription }
+    public var isRefreshing: Bool { activity.isRefreshing }
+    public var isWorking: Bool { activity.isWorking }
+    public var switchingTarget: CarrierTarget? { activity.switchingTarget }
+    public var status: WorkspaceStatus? { statusBySlot[selectedSlot] }
+    public var currentTarget: CarrierTarget? { CarrierTarget.from(path: status?.linkTarget) }
+    public var currentDescriptor: CarrierDescriptor { CarrierDescriptor.describe(status?.linkTarget) }
+    public var isDirectoryLocked: Bool { status?.directoryLocked ?? false }
+    public var backups: [BackupItem] { status?.backups ?? [] }
+    public var backupRecord: BackupRecord? { backupRecords[selectedSlot] }
+    public var activeBackup: BackupItem? {
         backupRecord.flatMap { rec in backups.first { $0.name == rec.name } } ?? backups.first
     }
-    var isLinkHealthy: Bool { status?.isLinkHealthy ?? false }
-    var statusAccessErrorText: String? { status?.accessError?.localizedMessage }
-    var accessLogTail: String { accessSnapshot?.logTail ?? "" }
+    public var isLinkHealthy: Bool { status?.isLinkHealthy ?? false }
+    public var statusAccessErrorText: String? { status?.accessError?.localizedMessage }
+    public var accessLogTail: String { accessSnapshot?.logTail ?? "" }
 
-    var autoDetectedSlot: CarrierSlot? {
+    public var autoDetectedSlot: CarrierSlot? {
         status?.accessReady == true ? slotDetection?.slot : nil
     }
 
-    func canSwitch(to target: CarrierTarget) -> Bool {
+    public func canSwitch(to target: CarrierTarget) -> Bool {
         isLinkHealthy && target != currentTarget && activity == .idle
     }
 
-    var oldAutomaticBackups: [BackupItem] {
+    public var oldAutomaticBackups: [BackupItem] {
         let automatic = backups.filter(\.isAutomatic)
         guard let newest = automatic.first(where: { $0.name == backupRecord?.name }) ?? automatic.first else {
             return []
@@ -440,7 +499,7 @@ final class CarrierSwitchModel {
         return automatic.filter { $0.name != newest.name }
     }
 
-    func restoreDirectoryMode(for item: BackupItem, in slot: CarrierSlot? = nil) -> DirectoryMode {
+    public func restoreDirectoryMode(for item: BackupItem, in slot: CarrierSlot? = nil) -> DirectoryMode {
         let targetSlot = slot ?? selectedSlot
         if let record = backupRecords[targetSlot], record.name == item.name {
             return record.originalDirectoryMode
@@ -448,7 +507,7 @@ final class CarrierSwitchModel {
         return .writable
     }
 
-    func backupCreatedDate(for item: BackupItem) -> Date {
+    public func backupCreatedDate(for item: BackupItem) -> Date {
         if let record = backupRecord, record.name == item.name {
             return record.createdAt
         }
@@ -457,7 +516,7 @@ final class CarrierSwitchModel {
 
     // MARK: - Lifecycle & Actions
 
-    func start() {
+    public func start() {
         guard !didStart else {
             return
         }
@@ -465,7 +524,7 @@ final class CarrierSwitchModel {
         Task { await refresh() }
     }
 
-    func refresh() async {
+    public func refresh() async {
         guard !isWorking else {
             return
         }
@@ -510,7 +569,7 @@ final class CarrierSwitchModel {
         await task.value
     }
 
-    func selectSlot(_ slot: CarrierSlot) {
+    public func selectSlot(_ slot: CarrierSlot) {
         guard !isWorking else {
             return
         }
@@ -521,7 +580,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    func setBundleLinksLocked(_ locked: Bool) async {
+    public func setBundleLinksLocked(_ locked: Bool) async {
         let slot = selectedSlot
         guard
             let outcome = await runSlotWrite(
@@ -549,7 +608,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    func performSwitch(to target: CarrierTarget) async {
+    public func performSwitch(to target: CarrierTarget) async {
         let slot = selectedSlot
         let lock = lockAfterSwitch
         let targets = environment.targetPaths(target)
@@ -592,7 +651,7 @@ final class CarrierSwitchModel {
     }
 
     @discardableResult
-    func restoreBackup(named name: String) async -> Bool {
+    public func restoreBackup(named name: String) async -> Bool {
         let slot = selectedSlot
 
         guard
@@ -632,7 +691,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    func deleteBackups(named names: [String]) async {
+    public func deleteBackups(named names: [String]) async {
         let slot = selectedSlot
         guard !names.isEmpty else {
             return
@@ -667,7 +726,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    func setTransferFolder(_ url: URL) async {
+    public func setTransferFolder(_ url: URL) async {
         await activeRefreshTask?.value
         guard !isWorking else {
             return
@@ -689,7 +748,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    func resetAccessCache() async {
+    public func resetAccessCache() async {
         await activeRefreshTask?.value
         guard !isWorking else {
             return
@@ -713,7 +772,7 @@ final class CarrierSwitchModel {
         }
     }
 
-    static func markerTone(for state: WQHotdogCarrierState, accessReady: Bool) -> DiagnosticRow.Tone {
+    public static func markerTone(for state: WQHotdogCarrierState, accessReady: Bool) -> DiagnosticRow.Tone {
         switch state {
         case .ready:
             return .positive
@@ -726,14 +785,14 @@ final class CarrierSwitchModel {
         }
     }
 
-    static func redactDiagnostics(_ text: String) -> String {
+    public static func redactDiagnostics(_ text: String) -> String {
         text.replacing(
             /[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/,
             with: "<redacted-uuid>"
         )
     }
 
-    func loadDiagnosticsText() async -> String {
+    public func loadDiagnosticsText() async -> String {
         let engine = self.engine
         let slot = selectedSlot
         let captureSnapshot = environment.captureAccessSnapshot

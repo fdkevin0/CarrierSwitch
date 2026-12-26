@@ -17,9 +17,9 @@
     {
       "parallelizable" : false,
       "target" : {
-        "containerPath" : "container:CarrierSwitch.xcodeproj",
-        "identifier" : "4D3925EB30DB179F0053C91E",
-        "name" : "CarrierSwitchTests"
+        "containerPath" : "container:Packages/CarrierSwitchCore",
+        "identifier" : "CarrierSwitchCoreTests",
+        "name" : "CarrierSwitchCoreTests"
       }
     },
     {

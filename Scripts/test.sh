@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Unified test runner for CarrierSwitch.
 # Usage:
-#   ./Scripts/test.sh unit   # iOS Simulator Unit Test Plan (WQAccessTests + CarrierSwitchTests)
-#   ./Scripts/test.sh ui     # iOS Simulator UI Tests only (CarrierSwitchUITests)
-#   ./Scripts/test.sh all    # iOS Simulator Full Test Plan (WQAccessTests + CarrierSwitchTests + CarrierSwitchUITests)
+#   ./Scripts/test.sh unit      # Fast native macOS unit tests via swift test (CarrierSwitchCoreTests)
+#   ./Scripts/test.sh sim-unit  # iOS Simulator Unit Test Plan (CarrierSwitchCoreTests)
+#   ./Scripts/test.sh ui        # iOS Simulator UI Tests only (CarrierSwitchUITests)
+#   ./Scripts/test.sh all       # iOS Simulator Full Test Plan (CarrierSwitchCoreTests + CarrierSwitchUITests)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -15,6 +16,10 @@ ONLY_UI=0
 
 case "$MODE" in
     unit)
+        echo "› Running native unit tests (Packages/CarrierSwitchCore)..."
+        exec swift test --package-path "$ROOT/Packages/CarrierSwitchCore"
+        ;;
+    sim-unit)
         TEST_PLAN="Unit"
         ;;
     ui)
@@ -25,7 +30,7 @@ case "$MODE" in
         TEST_PLAN="Full"
         ;;
     *)
-        echo "Usage: $0 [unit|ui|all]" >&2
+        echo "Usage: $0 [unit|sim-unit|ui|all]" >&2
         exit 2
         ;;
 esac

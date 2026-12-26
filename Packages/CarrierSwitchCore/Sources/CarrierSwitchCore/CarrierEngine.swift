@@ -10,10 +10,10 @@ private struct POSIXErrno: Error, Equatable, Sendable {
     }
 }
 
-struct CarrierEngine: Sendable {
-    typealias AccessGrant = @Sendable (POSIXPath) -> Bool
+public struct CarrierEngine: Sendable {
+    public typealias AccessGrant = @Sendable (POSIXPath) -> Bool
 
-    static let liveGrant: AccessGrant = { path in
+    public static let liveGrant: AccessGrant = { path in
         let raw = path.rawValue
         guard raw != "/System", !raw.hasPrefix("/System/") else {
             return false
@@ -21,17 +21,18 @@ struct CarrierEngine: Sendable {
         return wq_grant(raw)
     }
 
-    static let noGrant: AccessGrant = { _ in false }
+    public static let noGrant: AccessGrant = { _ in false }
 
-    let directory: POSIXPath
+    public let directory: POSIXPath
     private let grant: AccessGrant
 
-    init(directory: POSIXPath = CarrierPaths.bundleLinks, grant: @escaping AccessGrant = CarrierEngine.liveGrant) {
+    public init(directory: POSIXPath = CarrierPaths.bundleLinks, grant: @escaping AccessGrant = CarrierEngine.liveGrant)
+    {
         self.directory = directory
         self.grant = grant
     }
 
-    func inspect(slot: CarrierSlot) -> WorkspaceStatus {
+    public func inspect(slot: CarrierSlot) -> WorkspaceStatus {
         switch openDirFD(directory) {
         case .success(let dirfd):
             defer { close(dirfd) }
@@ -89,7 +90,7 @@ struct CarrierEngine: Sendable {
         }
     }
 
-    func resolveCandidates(_ candidates: [POSIXPath]) -> ResolvedTarget {
+    public func resolveCandidates(_ candidates: [POSIXPath]) -> ResolvedTarget {
         var lastErr: Int32 = 0
         for candidate in candidates {
             switch statPath(candidate) {
@@ -116,7 +117,7 @@ struct CarrierEngine: Sendable {
         return .unverified(first, errno: lastErr)
     }
 
-    func switchLink(
+    public func switchLink(
         slot: CarrierSlot,
         targets: [POSIXPath],
         backupName: String,
@@ -209,7 +210,7 @@ struct CarrierEngine: Sendable {
         }
     }
 
-    func restoreBackup(
+    public func restoreBackup(
         slot: CarrierSlot,
         backupName: String,
         restoreDirectoryMode: DirectoryMode
@@ -285,7 +286,7 @@ struct CarrierEngine: Sendable {
         }
     }
 
-    func setBundleLinksLocked(_ locked: Bool, slot: CarrierSlot) -> EngineOutcome<DirectoryMode> {
+    public func setBundleLinksLocked(_ locked: Bool, slot: CarrierSlot) -> EngineOutcome<DirectoryMode> {
         let before = inspect(slot: slot)
         guard before.directoryExists else {
             return EngineOutcome(result: .failure(EngineFailure(.directoryMissing)), status: before)
@@ -327,7 +328,7 @@ struct CarrierEngine: Sendable {
         )
     }
 
-    func deleteBackups(slot: CarrierSlot, backupNames: [String]) -> EngineOutcome<DeleteSuccess> {
+    public func deleteBackups(slot: CarrierSlot, backupNames: [String]) -> EngineOutcome<DeleteSuccess> {
         var seen = Set<String>()
         let unique = backupNames.filter { seen.insert($0).inserted }
 
@@ -375,7 +376,7 @@ struct CarrierEngine: Sendable {
         }
     }
 
-    func inspectDiagnostics(slot: CarrierSlot) -> DirectoryDiagnostics {
+    public func inspectDiagnostics(slot: CarrierSlot) -> DirectoryDiagnostics {
         let dirStat = try? statPath(directory).get()
         let linkStat = directory.appending(slot.linkName).flatMap { try? statPath($0).get() }
         return DirectoryDiagnostics(
@@ -387,7 +388,7 @@ struct CarrierEngine: Sendable {
         )
     }
 
-    static func posixErrorDescription(_ err: Int32) -> String {
+    public static func posixErrorDescription(_ err: Int32) -> String {
         guard err != 0, let cString = strerror(err) else {
             return "unknown"
         }

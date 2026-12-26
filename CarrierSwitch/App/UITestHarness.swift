@@ -1,4 +1,5 @@
 #if DEBUG
+    import CarrierSwitchCore
     import Darwin
     import Foundation
     import WQAccess
@@ -9,11 +10,6 @@
 
     enum UITestHarness {
         private static let tempPrefix = "CarrierSwitchUITest-"
-
-        static var isRunningUnitTests: Bool {
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-                && ProcessInfo.processInfo.environment[UITestLaunch.scenarioKey] == nil
-        }
 
         @MainActor
         static func makeModelIfConfigured(

@@ -12,6 +12,9 @@ CONFIG="$ROOT/.swift-format"
 TARGETS=(
     CarrierSwitch
     Tests
+    Packages/CarrierSwitchCore/Package.swift
+    Packages/CarrierSwitchCore/Sources
+    Packages/CarrierSwitchCore/Tests
     Packages/WQAccess/Package.swift
 )
 

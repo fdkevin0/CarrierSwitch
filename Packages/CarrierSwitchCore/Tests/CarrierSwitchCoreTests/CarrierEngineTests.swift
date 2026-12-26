@@ -1,8 +1,9 @@
+import CarrierTelephony
 import Darwin
 import Foundation
 import Testing
 
-@testable import CarrierSwitch
+@testable import CarrierSwitchCore
 
 @Suite("CarrierEngine")
 struct CarrierEngineTests {
