@@ -1,0 +1,72 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index e29f032..a96efc6 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -575,6 +575,46 @@ int write_denied(const char* path, int fd, uid_t uid, gid_t gid, const proc::Cre
+   return (mode & (2 << shift)) ? 0 : EACCES;
+ }
+ 
++// Enforce guest read (4 = R_OK) and parent traversal (1 = X_OK) permissions for non-root
++// guests against kModeAttr, falling back to host st_mode when kModeAttr is absent (e.g. SquashFS).
++int guest_mode_denies(const char* path, uint32_t need_bit, bool follow) {
++  const auto& cr = proc::cred();
++  if (!cr.euid || !path || strncmp(path, "/dev/", 5) == 0 || !strcmp(path, "/dev")) return 0;
++  struct stat st;
++  if ((follow ? stat(path, &st) : lstat(path, &st)) != 0) return 0;
++  if (need_bit == 1 ? !S_ISDIR(st.st_mode) : (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))) return 0;
++  uint16_t mode;
++  ssize_t n = follow ? getxattr(path, d::kModeAttr, &mode, sizeof mode)
++                     : lgetxattr(path, d::kModeAttr, &mode, sizeof mode);
++  if (n < 0 && errno == ENOENT) return 0;
++  if (n < 0 && (errno == ENODATA || errno == ENOTSUP || errno == EOPNOTSUPP)) {
++    mode = static_cast<uint16_t>(st.st_mode & 07777);
++  } else if (n != static_cast<ssize_t>(sizeof mode)) {
++    return d::EACCES_;
++  }
++  d::apply_guest_mode(st, path, -1, follow, true, false);
++  const int shift = cr.euid == st.st_uid ? 6 : proc::in_group(cr, st.st_gid, cr.egid) ? 3 : 0;
++  return (mode & (need_bit << shift)) ? 0 : d::EACCES_;
++}
++
++int parent_traverse_denied(const char* host_path) {
++  if (!proc::cred().euid || !host_path) return 0;
++  const size_t rl = path::root_len();
++  if (!rl || strncmp(host_path, path::root(), rl) != 0 || host_path[rl] != '/') return 0;
++  char buf[path::kMax];
++  const size_t len = strlen(host_path);
++  if (len >= sizeof buf) return 0;
++  memcpy(buf, host_path, len + 1);
++  for (char* slash = strchr(buf + rl + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
++    *slash = 0;
++    if (!d::is_macos_sealed_host_path(buf)) {
++      if (int e = guest_mode_denies(buf, 1, true)) return e;
++    }
++    *slash = '/';
++  }
++  return 0;
++}
++
+ // Only one slot left. Keep the O_PATH reference in a private file
+ // table while reusing its slot in this process. No tentative file
+ // description is closed here, which would release POSIX record locks.
+@@ -1105,6 +1145,12 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
+   LockedOpen reservation(lock != 0);
+   if (lock && !reservation.active) return Sys::fail(d::EBUSY_);
+   mode_t create_mode = narrow ? (want | 0600) : want;
++  if (proc::cred().euid) {
++    if (int e = parent_traverse_denied(host_path)) return Sys::fail(e);
++    if (!needs_write(lflags) && !(lflags & O_PATH) && !(dflags & d::O_EVTONLY_) && !creating) {
++      if (int e = guest_mode_denies(host_path, 4, follow)) return Sys::fail(e);
++    }
++  }
+   VolumeAccess opening(host_path);
+   if (!opening) return Sys::fail(d::EBUSY_);
+   int fd = lock ? locked_open(th, open_name, lflags, create_mode, lock, creating, pinned)
+@@ -1162,6 +1208,7 @@ void stat_volume(const char* host, d::stat64_* st) {
+ 
+ Sys do_stat(const char* host_path, bool follow, uint64_t out, const struct stat* pre_st = nullptr) {
+   if (!vm::range_in_guest(out, sizeof(d::stat64_))) return Sys::fail(d::EFAULT_);
++  if (int e = parent_traverse_denied(host_path)) return Sys::fail(e);
+   struct stat st;
+   int r;
+   if (pre_st) {

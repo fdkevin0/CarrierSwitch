@@ -3,45 +3,304 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "Docs/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "Docs/**"
+  schedule:
+    # Daily 19:00 UTC nightly Simulator E2E and cache keep-alive inside GitHub's 7-day LRU.
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
+permissions: {}
+
+env:
+  IDROID_SHA: "1a7bdada05131e92e64c99215f5cbeb6381c6528"
+  IPSW_URL: "https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw"
+  IPSW_DEVICETREE_SHA256: "aa3a1ddf14eee9a41004aeb785dab659ae6349bfbc91495a8e6fee233f59ea5d"
+  XCODE_TRIMMED_URL: "https://github.com/owngoal-dev/xcodebuild-linux-action-arm64/releases/download/toolchain-xcode-27.3/xcode-27.3-trimmed.tar.zst"
+  XCODE_TRIMMED_SHA256: "c04a30720cd197c880d288b67346fccc023b634e8106d0053c4f115c22db745d"
+  RCODESIGN_VERSION: "0.29.0"
+  RCODESIGN_URL: "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-aarch64-unknown-linux-musl.tar.gz"
+  RCODESIGN_SHA256: "4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f"
+  SQSH_BLOCK_SIZE: "256K"
+  SQSH_ZSTD_LEVEL: "6"
+  CI_METRICS_FILE: "/tmp/ci-metrics.json"
 
 jobs:
-  tests:
-    name: Build & Test
-    runs-on: xcode-27
+  fast-gate:
+    name: Linux ARM64 Fast Gate (Xcode 27.3)
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Prepare workspace, restore Git mtimes & run script unit tests
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = "Linux" && test "$(uname -m)" = "aarch64"
+          mkdir -p /tmp/idroid-cache/bin /tmp/idroid-cache/rcodesign /tmp/idroid-cache/macos /tmp/idroid-cache/xcode /tmp/idroid-mount .build/idroid-dd Packages/CarrierSwitchCore/.build
+          T_MTIME_0="$(date +%s.%N)"
+          python3 Scripts/ci/restore_git_mtimes.py
+          T_MTIME_1="$(date +%s.%N)"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest Tests/Scripts/test_verify_ipa.py
+          T_PYTEST_1="$(date +%s.%N)"
+          python3 - "$T_MTIME_0" "$T_MTIME_1" "$T_PYTEST_1" "$CI_METRICS_FILE" <<'PYEOF'
+          import json, pathlib, sys
+          t0, t1, t2 = float(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
+          p = pathlib.Path(sys.argv[4])
+          data = {
+              "phases_sec": {
+                  "restore_mtimes": max(0.0, round(t1 - t0, 3)),
+                  "verify_ipa_tests": max(0.0, round(t2 - t1, 3)),
+              },
+              "sizes_bytes": {},
+              "caches": {},
+          }
+          p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          PYEOF
+          date +%s.%N > /tmp/t_restore_start
+
+      - name: Restore cached pinned ikernel, fwprep & rcodesign
+        id: cache-tools
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /tmp/idroid-cache/bin
+            /tmp/idroid-cache/rcodesign
+          key: idroid-tools-v2-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
+
+      - name: Restore cached macos.sqsh
+        id: cache-macos
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/idroid-cache/macos
+          key: idroid-macos-sqsh-v2-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+
+      - name: Restore cached xcode.sqsh
+        id: cache-xcode
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/idroid-cache/xcode
+          key: idroid-xcode-sqsh-v2-27.3-c04a3072-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+
+      - name: Restore cached incremental build outputs (DerivedData & SwiftPM)
+        id: cache-build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build/idroid-dd
+            Packages/CarrierSwitchCore/.build
+          key: idroid-build-v2-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
+          restore-keys: |
+            idroid-build-v2-
+
+      - name: Record cache restore timings
+        run: |
+          set -euo pipefail
+          python3 - "$CI_METRICS_FILE" \
+            "${{ steps.cache-tools.outputs.cache-hit || 'false' }}" \
+            "${{ steps.cache-macos.outputs.cache-hit || 'false' }}" \
+            "${{ steps.cache-xcode.outputs.cache-hit || 'false' }}" \
+            "${{ steps.cache-build.outputs.cache-hit || 'false' }}" <<'PYEOF'
+          import json, pathlib, sys, time
+          t0 = float(pathlib.Path("/tmp/t_restore_start").read_text().strip())
+          dt = max(0.0, round(time.time() - t0, 3))
+          p = pathlib.Path(sys.argv[1])
+          data = json.loads(p.read_text()) if p.exists() else {}
+          data.setdefault("phases_sec", {})["cache_restore"] = dt
+          data["caches"] = {
+              "tools": sys.argv[2],
+              "macos": sys.argv[3],
+              "xcode": sys.argv[4],
+              "build": sys.argv[5],
+          }
+          p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          print(f"[timing] cache_restore={dt}s hits={data['caches']}", flush=True)
+          PYEOF
+
+      - name: Build pinned ikernel, fwprep & install rcodesign
+        if: steps.cache-tools.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ./Scripts/ci/build_idroid_tools.sh
+          ./Scripts/ci/package_and_verify_linux.sh --install-only
+
+      - name: Save cached pinned ikernel, fwprep & rcodesign
+        if: steps.cache-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /tmp/idroid-cache/bin
+            /tmp/idroid-cache/rcodesign
+          key: idroid-tools-v2-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
+
+      - name: Build immutable macos.sqsh
+        if: steps.cache-macos.outputs.cache-hit != 'true'
+        run: ./Scripts/ci/build_macos_sqsh.sh
+
+      - name: Save cached macos.sqsh
+        if: steps.cache-macos.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/idroid-cache/macos
+          key: idroid-macos-sqsh-v2-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+
+      - name: Build immutable xcode.sqsh
+        if: steps.cache-xcode.outputs.cache-hit != 'true'
+        env:
+          XCFETCH_COOKIES_B64: ${{ secrets.XCFETCH_COOKIES_B64 }}
+        run: ./Scripts/ci/build_xcode_sqsh.sh
+
+      - name: Save cached xcode.sqsh
+        if: steps.cache-xcode.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/idroid-cache/xcode
+          key: idroid-xcode-sqsh-v2-27.3-c04a3072-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+
+      - name: Verify SHA-256 lockfile & mount stacked SquashFS + OverlayFS
+        run: |
+          set -euo pipefail
+          sha256sum -c /tmp/idroid-cache/bin/tools.sha256
+          sha256sum -c /tmp/idroid-cache/rcodesign/rcodesign.sha256
+
+          MACOS_SQSH="/tmp/idroid-cache/macos/macos.sqsh"
+          XCODE_SQSH="/tmp/idroid-cache/xcode/xcode.sqsh"
+          LOCK="/tmp/idroid-mount/images.sha256"
+          cat /tmp/idroid-cache/macos/macos.sqsh.sha256 /tmp/idroid-cache/xcode/xcode.sqsh.sha256 > "$LOCK"
+
+          MOUNT_LOG="/tmp/idroid-mount/mount.log"
+          ./Scripts/ci/mount_idroid_squashfs.sh mount \
+            --mount-root /tmp/idroid-mount \
+            --macos-sqsh "$MACOS_SQSH" \
+            --xcode-sqsh "$XCODE_SQSH" \
+            --lockfile "$LOCK" \
+            --workspace "${GITHUB_WORKSPACE}" | tee "$MOUNT_LOG"
+
+          SHA_S="$(awk -F= '/^\[squashfs\] sha256_sec=/{print $2; exit}' "$MOUNT_LOG")"
+          MNT_S="$(awk -F= '/^\[squashfs\] mount_sec=/{print $2; exit}' "$MOUNT_LOG")"
+          MACOS_B="$(stat -c '%s' "$MACOS_SQSH")"
+          XCODE_B="$(stat -c '%s' "$XCODE_SQSH")"
+          python3 - "$CI_METRICS_FILE" "${SHA_S:-0}" "${MNT_S:-0}" "$MACOS_B" "$XCODE_B" <<'PYEOF'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          data = json.loads(p.read_text()) if p.exists() else {}
+          data.setdefault("phases_sec", {})["sha256_verify"] = float(sys.argv[2])
+          data.setdefault("phases_sec", {})["mount"] = float(sys.argv[3])
+          mb, xb = int(sys.argv[4]), int(sys.argv[5])
+          data.setdefault("sizes_bytes", {}).update({
+              "macos_sqsh": mb,
+              "xcode_sqsh": xb,
+              "total_sqsh": mb + xb,
+          })
+          p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          PYEOF
+
+      - name: Run guest uid 501 CI (format, Release xcodebuild, CarrierSwitchCore tests)
+        run: ./Scripts/ci/run_guest_ci.sh --metrics-out "$CI_METRICS_FILE"
+
+      - name: Save cached incremental build outputs (DerivedData & SwiftPM)
+        if: steps.cache-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build/idroid-dd
+            Packages/CarrierSwitchCore/.build
+          key: idroid-build-v2-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
+
+      - name: Package & verify all 3 IPA/TIPA variants (rcodesign + verify_ipa.py)
+        run: ./Scripts/ci/package_and_verify_linux.sh --metrics-out "$CI_METRICS_FILE"
+
+      - name: Teardown SquashFS + OverlayFS mounts
+        if: always()
+        run: ./Scripts/ci/mount_idroid_squashfs.sh umount --mount-root /tmp/idroid-mount --clean
+
+      - name: Publish Fast Gate timing summary
+        if: always()
+        run: |
+          python3 - "$CI_METRICS_FILE" <<'PYEOF'
+          import json, os, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if not p.exists():
+              sys.exit(0)
+          data = json.loads(p.read_text())
+          phases = data.get("phases_sec", {})
+          sizes = data.get("sizes_bytes", {})
+          caches = data.get("caches", {})
+          def gib(b: int) -> str:
+              return f"{b / (1024 ** 3):.2f} GiB"
+          lines = [
+              "### Linux ARM64 Fast Gate Summary",
+              "",
+              f"- **Cache hits**: `tools={caches.get('tools', 'n/a')}`, `macos={caches.get('macos', 'n/a')}`, `xcode={caches.get('xcode', 'n/a')}`, `build={caches.get('build', 'n/a')}`",
+              f"- **SquashFS images**: `macos.sqsh={gib(sizes.get('macos_sqsh', 0))}`, `xcode.sqsh={gib(sizes.get('xcode_sqsh', 0))}`, **total={gib(sizes.get('total_sqsh', 0))}**",
+              "",
+              "| Phase | Duration (s) |",
+              "|---|---:|",
+          ]
+          order = [
+              "restore_mtimes",
+              "verify_ipa_tests",
+              "cache_restore",
+              "sha256_verify",
+              "mount",
+              "launchd_boot",
+              "env_check",
+              "format",
+              "xcodebuild",
+              "unit_tests",
+              "guest_total",
+              "package_and_verify",
+          ]
+          for key in order:
+              if key in phases:
+                  lines.append(f"| `{key}` | {phases[key]} |")
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as f:
+                  f.write(summary)
+          PYEOF
+
+  simulator-e2e:
+    name: iOS Simulator Full E2E (xcode-27)
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'run-ui-tests')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Restore build cache
         uses: actions/cache@v4
         with:
           path: .build/DerivedData
-          key: xcode27-ci-${{ hashFiles('CarrierSwitch/**', 'Packages/WQAccess/**', 'Tests/**', 'Config/**', 'CarrierSwitch.xcodeproj/project.xcproj') }}
+          key: xcode27-ci-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Tests/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
           restore-keys: |
             xcode27-ci-
 
-      - name: Check Swift formatting & lint
-        run: ./Scripts/format.sh --check
-
       - name: Run iOS Simulator Full Test Plan
         run: ./Scripts/test.sh all
-
-      - name: Build iOS app (generic arm64)
-        run: >
-          xcodebuild build
-          -project CarrierSwitch.xcodeproj
-          -scheme CarrierSwitch
-          -configuration Release
-          -sdk iphoneos
-          -destination 'generic/platform=iOS'
-          -derivedDataPath .build/DerivedData
-          CODE_SIGNING_ALLOWED=NO
-          COMPILER_INDEX_STORE_ENABLE=NO

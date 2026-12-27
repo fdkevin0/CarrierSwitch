@@ -184,7 +184,14 @@ package_variant() {
     else
         rm -rf "$app/_CodeSignature"
         chmod +x "$app/CarrierSwitch"
-        "$RCODESIGN_BIN" sign --entitlements-xml-file "$resolved_ent" "$app" >/dev/null
+        # rcodesign reads RCODESIGN_* env vars as figment config keys and rejects unknown fields.
+        (
+            rcodesign_bin="$RCODESIGN_BIN"
+            for var in "${!RCODESIGN_@}"; do
+                unset "$var"
+            done
+            exec "$rcodesign_bin" sign --entitlements-xml-file "$resolved_ent" "$app" >/dev/null
+        )
     fi
     rm -f "$DIST/$output"
     (cd "$dir" && zip -qry -X "$DIST/$output" Payload)
