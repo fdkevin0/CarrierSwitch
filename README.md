@@ -24,7 +24,7 @@
 | [CarrierSwitch-hotd0g-only.ipa](https://github.com/fdkevin0/CarrierSwitch/releases/latest/download/CarrierSwitch-hotd0g-only.ipa) | 无 App Group 备选版（仅 `hotd0g`） | 签名工具无法授权 App Group 时使用 |
 | [CarrierSwitch-trollstore.tipa](https://github.com/fdkevin0/CarrierSwitch/releases/latest/download/CarrierSwitch-trollstore.tipa) | TrollStore 版（`no-sandbox` 直写） | 通过 TrollStore 安装，勿用于普通自签 |
 
-最低系统要求：**iOS 17.0**（arm64），Bundle ID `com.fdkevin.carrierswitch`。校验值见 Releases 中的 `SHA256SUMS.txt`。
+最低系统要求：**iOS 17.0**（arm64），Bundle ID `com.fdkevin.carrierswitch`。校验值见 Releases 中的 `SHA256SUMS.txt`（附 SLSA Build L2 来源证明，可通过 `gh attestation verify` 校验）。
 
 ## 访问机制：worse_query + hotd0g
 
@@ -73,16 +73,19 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 
 ## 从源码构建与测试
 
-需要 Xcode 27.x：
+需要 Xcode 27.x（Linux 下可传入 `--app-path` 使用 `rcodesign` + `python3` 重打包与校验）：
 
 ```bash
-# 1. 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
+# 1. 快速单元测试（Packages/CarrierSwitchCore 原生 SwiftPM，26 项 @Test / 36 个用例，<0.1s）
 ./Scripts/test.sh unit
 
-# 2. 全量测试（WQAccess + iOS Simulator Unit & UI Tests）
+# 2. 独立 IPA 校验器单元测试（Scripts/verify_ipa.py）
+python3 -m unittest Tests/Scripts/test_verify_ipa.py
+
+# 3. iOS Simulator 测试（支持 sim-unit / ui / all）
 ./Scripts/test.sh all
 
-# 3. 打包三套 arm64 产物到 dist/
+# 4. 打包并独立校验三套 arm64 产物到 dist/
 ./Scripts/build_ipa.sh
 ```
 
@@ -90,12 +93,11 @@ App 按顺序查找 `/System/Library/Carrier Bundles/iPhone/` 下首个存在的
 
 * `CarrierSwitch/App/`：SwiftUI 原生界面、App 入口与 `#if DEBUG` 测试夹具
 * `CarrierSwitch/Shared/`：App 与 UI 测试共享的无障碍标识符与启动契约
-* `CarrierSwitch/Model/`：`@Observable` 状态机与并发调度
-* `CarrierSwitch/Engine/`：POSIX 符号链接事务引擎与 CoreTelephony 槽位探测
-* `CarrierSwitch/Localizable.xcstrings`：`en` / `zh-Hans` / `zh-Hant` 本地化字符串目录
+* `CarrierSwitch/Localizable.xcstrings`：App UI 层 `en` / `zh-Hans` / `zh-Hant` 本地化字符串目录
+* `Packages/CarrierSwitchCore/`：核心本地 Swift Package（`CarrierTelephony`、POSIX 符号链接事务引擎、`@Observable` 状态机、Core `.xcstrings` 与 26 项 Swift Testing 单元测试）
 * `Packages/WQAccess/`：本地 Swift Package（精简版 `worse_query` + `hotd0g` 访问层）
-* `Tests/`：Swift Testing 单元测试、端到端 XCUITest 与 Xcode Test Plans
-* `Scripts/`：统一测试入口（`test.sh`）与 arm64 多产物打包脚本（`build_ipa.sh`）
+* `Tests/`：端到端 XCUITest（`UITests/`）、校验器单元测试（`Scripts/test_verify_ipa.py`）与 Xcode Test Plans（`TestPlans/`）
+* `Scripts/`：格式检查（`format.sh`）、统一测试入口（`test.sh`）、双 OS 打包脚本（`build_ipa.sh`）、Mach-O/DER 独立校验器（`verify_ipa.py`）与 CI 辅助脚本（`ci/`）
 * `Docs/`：架构文档与截图
 
 ## 项目文档

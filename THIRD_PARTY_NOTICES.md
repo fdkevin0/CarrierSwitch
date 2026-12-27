@@ -13,6 +13,6 @@ The copied layer itself credits these upstream sandbox-access projects, both GPL
 - **hotd0g** by Simon Münch (lostfnm): <https://github.com/lostfnm/hotd0g>. The Siri Shortcuts XPC / PhotosFileProvider / LocalStorage bookmark technique used by `WQHotdog.m`.
 - **worse_query** by Taj C (forcequit): <https://github.com/forcequitOS/worse_query>. The App Group token technique and its cache layout, used by `WQAccess.m`.
 
-CarrierSwitch's own additions are the filesystem engine (`CarrierSwitch/Engine/`), SwiftUI app, tests, icon, and build scripts. They are also released under GPL-3.0-or-later.
+CarrierSwitch's own additions are the core package (`Packages/CarrierSwitchCore/`), SwiftUI app, tests, icon, and build/verification scripts. They are also released under GPL-3.0-or-later.
 
 Apple, iPhone, iOS, CMHK and China Mobile names are trademarks of their respective owners. This project is not affiliated with or endorsed by any of them.

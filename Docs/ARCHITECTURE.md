@@ -6,16 +6,13 @@
 | --- | --- |
 | `CarrierSwitch/App/` | 原生 SwiftUI 界面（`NavigationStack` / `Form` / `List` / `ContentUnavailableView` / `ShareLink`）、视图辅助扩展 `ViewHelpers`、App 入口与独立的 `#if DEBUG` 测试夹具 `UITestHarness` |
 | `CarrierSwitch/Shared/` | App 与 `CarrierSwitchUITests` 共享的无障碍标识符与启动环境契约（`AccessibilityID`、`UITestLaunch`） |
-| `CarrierSwitch/Model/CarrierSwitchModel.swift` | `@Observable @MainActor` 状态机（`Activity`、`slotDetection`、串行执行调度、`AccessSnapshot` 离主线程采集、`CarrierTarget` / `CarrierDescriptor` 数据模型与诊断导出） |
-| `CarrierSwitch/Model/EnginePresentation.swift` | 领域模型、引擎结果与状态到 `Localizable.xcstrings` 语义化文案、确认提示、诊断行（`diagnosticRows`）与文件权限诊断行的呈现映射 |
-| `CarrierSwitch/Engine/EngineTypes.swift` | 引擎值类型与强类型结果（`POSIXPath`、`DirectoryMode`、`CarrierSlot`、`BackupNaming`、`DirectoryAccess`、`LinkState`、`ResolvedTarget`、`DirectoryDiagnostics`、`EngineOutcome<Value>`、`SwitchSuccess`、`RestoreSuccess`、`DeleteSuccess`、`EngineFailure`） |
-| `CarrierSwitch/Engine/CarrierEngine.swift` | 纯 Swift POSIX 符号链接事务引擎（注入式 `AccessGrant` seam、`Result<T, Int32>` 系统调用封装、单 `dirfd` 复用的检查/原子替换/恢复/回滚/删备份与目录权限管理） |
-| `CarrierSwitch/Engine/CarrierTelephony.{h,m}` | 极简 Objective-C 桥接层，仅封装需要 ObjC Runtime / `@try/@catch` 的 CoreTelephony 私有订阅与描述符查询；纯 16 位十六进制 Service ID 解析留在 Swift 侧 |
-| `CarrierSwitch/Localizable.xcstrings` | `en` / `zh-Hans` / `zh-Hant` 语义化 Key 字符串目录 |
+| `CarrierSwitch/Localizable.xcstrings` | App UI 层 `en` / `zh-Hans` / `zh-Hant` 语义化 Key 字符串目录 |
+| `Packages/CarrierSwitchCore/` | 核心本地 Swift Package，包含 `CarrierTelephony`（极简 ObjC CoreTelephony 私有订阅与描述符查询模块，无需 bridging header）、`CarrierSwitchCore`（`EngineTypes`、`CarrierEngine`、`CarrierSwitchModel`、`EnginePresentation` 与核心 `Resources/Localizable.xcstrings`）及全部 26 项 Swift Testing `@Test`（36 个用例，`CarrierEngineTests`、`CarrierSwitchModelTests`、`WQAccessTests`、共享 `TestWorkspace`） |
 | `Packages/WQAccess/` | 独立本地 Swift Package，封装精简后的 WQ Files 沙盒授权原语（`worse_query` + `hotd0g`）与访问日志 |
-| `Tests/EngineTests/` | 基于 Swift Testing 的 iOS Simulator 单元测试（`CarrierEngineTests`、`CarrierSwitchModelTests`、共享 `TestWorkspace`） |
 | `Tests/UITests/` | 通过结构化启动环境驱动真实 `CarrierEngine` 的端到端 XCUITest |
+| `Tests/Scripts/` | Python 单元测试（`test_verify_ipa.py`，自包含 Mach-O/DER 夹具验证 `Scripts/verify_ipa.py`） |
 | `Tests/TestPlans/` | Xcode Test Plans（`Unit.xctestplan`、`Full.xctestplan`，English 配置） |
+| `Scripts/` | 格式化与 lint（`format.sh`）、统一测试入口（`test.sh`）、双平台打包脚本（`build_ipa.sh`）、独立 Mach-O/DER 校验器（`verify_ipa.py`）与 CI 辅助脚本（`ci/`） |
 
 ## 读写与并发模型
 
@@ -35,9 +32,16 @@
 
 `Packages/WQAccess` 作为本地 Swift Package 隔离编译，仅保留 `worse_query` + `hotd0g` 沙盒授权原语与访问日志，`wq_clear_grants` 释放已持有的沙盒扩展句柄，`wq_hotdog_reset` 清理内存连接、inode 缓存与持久化 carrier 书签。遵循 GPL-3.0-or-later，详见 `THIRD_PARTY_NOTICES.md` 与 `Packages/WQAccess/UPSTREAM.md`。
 
-## 代码规范与测试边界
+## 代码规范、测试与 CI / 发布架构
 
-- `./Scripts/format.sh` / `./Scripts/format.sh --check`：基于 Swift 6 工具链内置 `swift format` 与仓库根目录 `.swift-format` 强制执行标准格式与 lint（禁用分号、单行多声明、强制解包等）。
-- `./Scripts/test.sh unit`：运行 `Unit.xctestplan`（iOS Simulator 单元测试：`WQAccessTests` + `CarrierSwitchTests`，覆盖真实 `#if os(iOS)` 路径）。
-- `./Scripts/test.sh all`：运行 `Full.xctestplan`（iOS Simulator 单元测试 + `WQAccessTests` + 端到端 UI 冒烟测试）。
-- `.github/workflows/ci.yml`：每次 push / PR 自动执行 `./Scripts/format.sh --check`、`./Scripts/test.sh all` 与通用 arm64 Release 构建。
+- `./Scripts/format.sh` / `./Scripts/format.sh --check`：基于 Swift 6 工具链内置 `swift format` 与仓库根目录 `.swift-format` 强制执行标准格式与严格 lint（覆盖 `CarrierSwitch/`、`Tests/`、`Packages/CarrierSwitchCore/` 与 `Packages/WQAccess/Package.swift`）。
+- `./Scripts/test.sh` 统一测试入口（详见 [VERIFICATION.md](../VERIFICATION.md)）：
+  - `unit`：通过 `swift test --package-path Packages/CarrierSwitchCore` 运行全部 26 项 Swift Testing `@Test`（36 个用例，<0.1s），覆盖 `CarrierEngine`、`CarrierSwitchModel`、`CarrierTelephony` 与 `WQAccess`。
+  - `sim-unit`：运行 `Unit.xctestplan`（iOS Simulator 上的 `CarrierSwitchCoreTests`，覆盖 `#if os(iOS)` 路径）。
+  - `ui`：运行 `Full.xctestplan` 中仅 `CarrierSwitchUITests` 的端到端 UI 测试。
+  - `all`：运行 `Full.xctestplan`（iOS Simulator 完整执行 `CarrierSwitchCoreTests` + `CarrierSwitchUITests`）。
+- 双 OS 打包与独立校验：
+  - `./Scripts/build_ipa.sh`：macOS 下原生构建 arm64 Release 并使用 `codesign` 签名与 `--verify --deep --strict` 校验；Linux 下通过 `--app-path` / `PREBUILT_APP_PATH` 接收预构建 `.app`，使用 `rcodesign` 与 `python3 plistlib` 完成三变体打包；两端最终统一调用 `Scripts/verify_ipa.py`。
+  - `Scripts/verify_ipa.py`（配套单元测试 `Tests/Scripts/test_verify_ipa.py`）：仅依赖 Python 3 标准库，独立验证 Mach-O / `LC_CODE_SIGNATURE`、CodeDirectory 页哈希、XML 与 CoreEntitlements ASN.1 DER 规范编码及 `CodeResources` 完整性。
+- `.github/workflows/ci.yml`：分层 CI——Tier 1 快速门禁（`fast-gate`）在 `ubuntu-24.04-arm` 上通过版本锁定的 `iDroid`/`ikernel` + SquashFS/OverlayFS 与 Xcode 27.3 执行格式检查、`test_verify_ipa.py`、`./Scripts/test.sh unit`、arm64 Release 编译及 Linux 侧 `build_ipa.sh` + `verify_ipa.py`；Tier 2 完整 iOS 模拟器 E2E（`simulator-e2e`）在 `xcode-27` 上于 `main` 推送、nightly 定时或 `run-ui-tests` 标签触发。
+- `.github/workflows/release.yml`：零信任最小权限 SLSA Build L2 分离发布——`build-and-verify`（`contents: read`，`xcode-27`）完成测试、打包与 `SHA256SUMS.txt` 生成；`attest-and-publish`（`contents: write`、`id-token: write`、`attestations: write`）校验摘要、通过 `actions/attest-build-provenance` 生成构建来源证明并发布 GitHub Release。

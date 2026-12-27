@@ -7,6 +7,7 @@
 - [README.md](README.md)：使用限制、签名和兼容性
 - [ROADMAP.md](ROADMAP.md)：当前范围与非目标
 - [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md)：模块边界与安全不变量
+- [VERIFICATION.md](VERIFICATION.md)：分层测试矩阵、独立校验与 CI/发布架构
 - [SECURITY.md](SECURITY.md)：不要公开发布凭据或个人设备标识
 
 ## 本地验证
@@ -14,14 +15,22 @@
 需要 Xcode 27.x（工程文件 `CarrierSwitch.xcodeproj` 由 `xcrun xcodeproj` 维护，不依赖 XcodeGen）：
 
 ```bash
-# 快速单元测试（WQAccess + iOS Simulator Unit Test Plan）
+# 格式与严格 lint 检查
+./Scripts/format.sh --check
+
+# 快速单元测试（Packages/CarrierSwitchCore 原生 SwiftPM，26 项 @Test / 36 个用例，<0.1s）
 ./Scripts/test.sh unit
 
-# 全量测试（含 en + zh-Hans 双语端到端 UI 测试）
+# 独立 IPA 校验脚本单元测试（Scripts/verify_ipa.py）
+python3 -m unittest Tests/Scripts/test_verify_ipa.py
+
+# iOS Simulator 单元测试 / 仅 UI 测试 / 全量测试（Unit + UI）
+./Scripts/test.sh sim-unit
+./Scripts/test.sh ui
 ./Scripts/test.sh all
 ```
 
-如果修改了文件引擎或状态机逻辑，请同步补充 `Tests/EngineTests/` 单元测试；若修改了界面，请检查 `Docs/` 中的截图是否需要更新。
+如果修改了文件引擎、状态机、`CarrierTelephony` 或 `WQAccess` 逻辑，请同步补充 `Packages/CarrierSwitchCore/Tests/CarrierSwitchCoreTests/` 单元测试；若修改了打包或校验脚本，请补充 `Tests/Scripts/test_verify_ipa.py`；若修改了界面，请检查 `Docs/` 中的截图是否需要更新。
 
 ## 不要提交
 
