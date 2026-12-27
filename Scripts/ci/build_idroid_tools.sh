@@ -60,7 +60,7 @@ r1 = t1 + '''
 \t\t\tif dir == "System" {
 \t\t\t\tentries = slices.DeleteFunc(entries, func(e apfs.Entry) bool {
 \t\t\t\t\tswitch e.Name {
-\t\t\t\t\tcase "Applications", "iOSSupport", "x86Support", "DriverKit":
+\t\t\t\t\tcase "Applications", "iOSSupport", "x86Support":
 \t\t\t\t\t\treturn true
 \t\t\t\t\t}
 \t\t\t\t\treturn false
@@ -75,9 +75,7 @@ r1 = t1 + '''
 \t\t\t\t\t\t"Caches", "Media", "Sounds", "SpeechSynthesis", "Input Methods",
 \t\t\t\t\t\t"ExtensionKit", "Components", "Perl", "Isp",
 \t\t\t\t\t\t"SpeechBase", "ProductDocuments", "Photos", "UserNotifications",
-\t\t\t\t\t\t"ScreenTime", "SetupAssistant",
-\t\t\t\t\t\t"FlowTools", "HIDPlugins", "Tcl", "Spotlight",
-\t\t\t\t\t\t"Accessibility", "Snippets", "Messages", "UnifiedAssetFramework":
+\t\t\t\t\t\t"ScreenTime", "SetupAssistant":
 \t\t\t\t\t\treturn true
 \t\t\t\t\t}
 \t\t\t\t\treturn false

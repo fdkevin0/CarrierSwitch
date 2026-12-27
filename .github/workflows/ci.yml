@@ -81,14 +81,14 @@ jobs:
           path: |
             /tmp/idroid-cache/bin
             /tmp/idroid-cache/rcodesign
-          key: idroid-tools-v2-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
+          key: idroid-tools-v3-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/build_idroid_tools.sh', 'Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
 
       - name: Restore cached macos.sqsh
         id: cache-macos
         uses: actions/cache/restore@v4
         with:
           path: /tmp/idroid-cache/macos
-          key: idroid-macos-sqsh-v3-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+          key: idroid-macos-sqsh-v4-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}-${{ hashFiles('Scripts/ci/build_idroid_tools.sh', 'Scripts/ci/build_macos_sqsh.sh') }}
 
       - name: Restore cached xcode.sqsh
         id: cache-xcode
@@ -146,7 +146,7 @@ jobs:
           path: |
             /tmp/idroid-cache/bin
             /tmp/idroid-cache/rcodesign
-          key: idroid-tools-v2-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
+          key: idroid-tools-v3-${{ env.IDROID_SHA }}-rc${{ env.RCODESIGN_VERSION }}-${{ hashFiles('Scripts/ci/build_idroid_tools.sh', 'Scripts/ci/patches/idroid-bsd-ro-perms.patch') }}
 
       - name: Build immutable macos.sqsh
         if: steps.cache-macos.outputs.cache-hit != 'true'
@@ -157,7 +157,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/idroid-cache/macos
-          key: idroid-macos-sqsh-v3-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+          key: idroid-macos-sqsh-v4-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}-${{ hashFiles('Scripts/ci/build_idroid_tools.sh', 'Scripts/ci/build_macos_sqsh.sh') }}
 
       - name: Build immutable xcode.sqsh
         if: steps.cache-xcode.outputs.cache-hit != 'true'

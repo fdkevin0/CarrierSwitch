@@ -160,10 +160,9 @@ IDROID_HEADLESS_MACOS=1 "${BIN_DIR}/fwprep" install \
   -ikernel "${BIN_DIR}/ikernel" \
   -device MacBookAir10,1
 
-echo "[prune] trimming unused GUI apps and static non-CLI media/ML assets..."
-# Keep system/daemon directories intact (DriverKit, Cryptexes/OS/Extensions, HIDPlugins,
-# Accessibility, Spotlight, UnifiedAssetFramework, cups, ManagedClient, GPUCompiler, CoreFP,
-# CoreKE, CoreLSKD, GeoKit, AMPDevices, OpenCL, Metal*) so launchd daemons stay healthy.
+echo "[prune] trimming unused GUI apps, ML weights, non-English lproj, and x86_64 dyld caches..."
+# Matches the verified headless macOS 27.2.1 prune set so all system daemons (configd,
+# mDNSResponder, cupsd, airportd) stay healthy and macos.sqsh fits under the 10 GiB cache cap.
 rm -rf "$FW" \
   "${ROOT}/System/Library/Templates" \
   "${ROOT}/System/Library/ExtensionKit" \
@@ -176,25 +175,11 @@ rm -rf "$FW" \
   "${ROOT}/System/Library/UserNotifications" \
   "${ROOT}/System/Library/ScreenTime" \
   "${ROOT}/System/Library/SetupAssistant" \
-  "${ROOT}/usr/standalone" \
-  "${ROOT}/usr/share/firmware" \
-  "${ROOT}/usr/share/tokenizer" \
-  "${ROOT}/usr/share/morphun" \
-  "${ROOT}/usr/share/langid" \
-  "${ROOT}/usr/share/germantok" \
-  "${ROOT}/usr/share/examples" \
   "${ROOT}/usr/share/doc" \
   "${ROOT}/usr/share/man" \
   "${ROOT}/usr/share/vim" \
   "${ROOT}/usr/share/mecabra" \
   "${ROOT}/usr/share/dict" \
-  "${ROOT}/Library/Desktop Pictures" \
-  "${ROOT}/Library/Audio" \
-  "${ROOT}/Library/Input Methods" \
-  "${ROOT}/Library/User Pictures" \
-  "${ROOT}/Library/Screen Savers" \
-  "${ROOT}/Library/Documentation" \
-  "${ROOT}/Library/Speech" \
   "${ROOT}/System/Library/CoreServices/Finder.app" \
   "${ROOT}/System/Library/CoreServices/Dock.app" \
   "${ROOT}/System/Library/CoreServices/Spotlight.app" \
@@ -206,50 +191,9 @@ rm -rf "$FW" \
   "${ROOT}/System/Library/CoreServices/Siri.app" \
   "${ROOT}/System/Library/CoreServices"/Photos*.app \
   "${ROOT}/System/Library/CoreServices/ScreenSaverEngine.app" \
-  "${ROOT}/System/Library/CoreServices/SystemUIServer.app" \
-  "${ROOT}/System/Library/CoreServices/RawCameraSupport.bundle"
+  "${ROOT}/System/Library/CoreServices/SystemUIServer.app"
 
-# Keep CoreTypes.bundle/Contents/Info.plist (UTI definitions), prune Finder .icns icons (~200 MiB).
-rm -f "${ROOT}/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/"*.icns
-
-# Prune static ML/AR/media PrivateFrameworks with zero LaunchDaemon/LaunchAgent references
-# (all linked dylibs reside in dyld_shared_cache_arm64e; SFSymbols, FontServices, CoreUI,
-# IconServices, CoreSVG, QuartzCore, CoreImage, GPUCompiler, CoreFP, etc. stay intact).
-PRUNE_PRIVATE_FRAMEWORKS=(
-  CoreRE.framework
-  FRC.framework
-  CVNLP.framework
-  TextToSpeechMauiSupport.framework
-  CoreMLOdie.framework
-  AvatarKitContent.framework
-  CoreSceneUnderstanding.framework
-  VisionCore.framework
-  CoreHandwriting.framework
-  VoiceServices.framework
-  CoreUSDEdit.framework
-  Slideshows.framework
-)
-for fw in "${PRUNE_PRIVATE_FRAMEWORKS[@]}"; do
-  rm -rf "${ROOT}/System/Library/PrivateFrameworks/${fw}"
-done
-
-# Prune heavy ML/audio framework resources & legacy Ruby (keep framework bundles & Info.plist,
-# and keep Metal*/OpenCL resources intact).
-rm -rf "${ROOT}/System/Library/Frameworks/Ruby.framework"
-PRUNE_FRAMEWORK_RESOURCES=(
-  Vision.framework
-  CreateML.framework
-  CreateMLComponents.framework
-  PHASE.framework
-  SoundAnalysis.framework
-  MusicUnderstanding.framework
-)
-for fw in "${PRUNE_FRAMEWORK_RESOURCES[@]}"; do
-  rm -rf "${ROOT}/System/Library/Frameworks/${fw}/Versions/A/Resources" \
-         "${ROOT}/System/Library/Frameworks/${fw}/Versions/A/Frameworks"
-done
-
-# Prune remaining incompressible ML weights, non-English lproj dirs, and unused x86_64 dyld caches.
+# Prune incompressible ML weights, non-English lproj dirs, and unused x86_64 dyld caches.
 find "$ROOT" \( -type f -o -type l \) -name 'dyld_shared_cache_x86_64*' -delete
 find "$ROOT/System/Library" \( \
   -name '*.mlmodelc' -o \
@@ -272,8 +216,7 @@ du -sh "$ROOT/System/Library"/* 2>/dev/null | sort -hr | awk 'NR<=12' || true
 echo "[prune] top directories under ${ROOT}/System/Library/PrivateFrameworks:"
 du -sh "$ROOT/System/Library/PrivateFrameworks"/* 2>/dev/null | sort -hr | awk 'NR<=12' || true
 
-# Configure headless launchd: disable WindowServer, strip entries whose binaries were pruned,
-# and register the uid 501 (darwin) runner daemon.
+# Configure headless launchd: disable WindowServer and register uid 501 (darwin) runner daemon.
 mkdir -p "${ROOT}/System/Library/LaunchDaemons" "${ROOT}/Users/darwin" "${ROOT}/work" "${ROOT}/private/tmp"
 cat <<'EOF' > "${ROOT}/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -301,28 +244,16 @@ EOF
 chmod 444 "${ROOT}/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"
 
 chmod u+w "${ROOT}/System/Library/xpc/launchd.plist"
-python3 - "${ROOT}" "${ROOT}/System/Library/xpc/launchd.plist" <<'PYEOF'
-import os, plistlib, sys
+python3 - "${ROOT}/System/Library/xpc/launchd.plist" <<'PYEOF'
+import plistlib, sys
 
-root, p = sys.argv[1], sys.argv[2]
+p = sys.argv[1]
 with open(p, "rb") as f:
     d = plistlib.load(f)
 ld = d.get("LaunchDaemons", {})
-removed = 0
 for k in list(ld.keys()):
     if "WindowServer" in k:
         del ld[k]
-        removed += 1
-        continue
-    entry = ld[k]
-    if not isinstance(entry, dict):
-        continue
-    args = entry.get("ProgramArguments")
-    prog = args[0] if isinstance(args, list) and args and isinstance(args[0], str) else entry.get("Program")
-    if isinstance(prog, str) and prog.startswith("/") and not prog.startswith(("/var/", "/tmp/", "/etc/")):
-        if not os.path.lexists(os.path.join(root, prog.lstrip("/"))):
-            del ld[k]
-            removed += 1
 ld["/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"] = {
     "Label": "dev.carrierswitch.runner",
     "ProgramArguments": ["/bin/bash", "/Users/darwin/run.sh"],
@@ -335,7 +266,6 @@ d["LaunchDaemons"] = ld
 d.pop("SystemLibraryTreeState", None)
 with open(p, "wb") as f:
     plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
-print(f"[launchd] pruned {removed} missing/GUI entries from launchd.plist", flush=True)
 PYEOF
 chmod 444 "${ROOT}/System/Library/xpc/launchd.plist"
 
