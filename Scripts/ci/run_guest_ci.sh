@@ -9,7 +9,7 @@ set -euo pipefail
 
 MERGED_ROOT="${IDROID_MERGED_ROOT:-/tmp/idroid-mount/merged}"
 IKERNEL="${IDROID_IKERNEL:-/tmp/idroid-cache/bin/ikernel}"
-TIMEOUT="${GUEST_TIMEOUT_SEC:-1800}"
+TIMEOUT="${GUEST_TIMEOUT_SEC:-420}"
 METRICS_FILE="${CI_METRICS_FILE:-}"
 
 while [ "$#" -gt 0 ]; do
@@ -93,10 +93,12 @@ echo "[guest] uid 501 + chmod 000 EACCES verified"
 echo "env_check_end=$(now_ts)" >> "$TS_FILE"
 
 # Phase 2: Swift formatting & lint check.
+echo "[guest] phase 2: format.sh --check"
 ./Scripts/format.sh --check
 echo "format_end=$(now_ts)" >> "$TS_FILE"
 
 # Phase 3: Release iOS app build (software renderer, incremental DerivedData).
+echo "[guest] phase 3: xcodebuild Release arm64"
 FORCE_SOFTWARE_RENDERER=1 xcodebuild build \
   -project CarrierSwitch.xcodeproj \
   -scheme CarrierSwitch \
@@ -109,6 +111,7 @@ FORCE_SOFTWARE_RENDERER=1 xcodebuild build \
 echo "xcodebuild_end=$(now_ts)" >> "$TS_FILE"
 
 # Phase 4: SwiftPM CarrierSwitchCore unit tests as guest uid 501.
+echo "[guest] phase 4: swift test CarrierSwitchCore"
 test "$(id -u)" -eq 501
 swift test --package-path Packages/CarrierSwitchCore
 echo "unit_tests_end=$(now_ts)" >> "$TS_FILE"
@@ -155,12 +158,20 @@ while true; do
   fi
   if ! kill -0 "$IK_PID" 2>/dev/null; then
     echo "[run_guest_ci] ERROR: ikernel exited unexpectedly after ${ELAPSED}s" >&2
+    echo "[run_guest_ci] --- launchd.log tail ---" >&2
     tail -n 60 "$LAUNCHD_LOG" >&2 || true
     exit 1
   fi
   if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
     echo "[run_guest_ci] ERROR: timed out after ${TIMEOUT}s" >&2
+    echo "[run_guest_ci] --- active processes ---" >&2
+    ps -eo pid,ppid,pgid,stat,etimes,comm --sort=pid 2>/dev/null | tail -n 80 >&2 || true
+    echo "[run_guest_ci] --- launchd.log tail ---" >&2
     tail -n 60 "$LAUNCHD_LOG" >&2 || true
+    if [ -f "$GUEST_LOG" ]; then
+      echo "[run_guest_ci] --- run.log tail ---" >&2
+      tail -n 40 "$GUEST_LOG" >&2 || true
+    fi
     exit 124
   fi
   sleep 0.2

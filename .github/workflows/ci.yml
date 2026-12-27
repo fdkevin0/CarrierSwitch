@@ -88,7 +88,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/idroid-cache/macos
-          key: idroid-macos-sqsh-v2-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+          key: idroid-macos-sqsh-v3-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
 
       - name: Restore cached xcode.sqsh
         id: cache-xcode
@@ -157,7 +157,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/idroid-cache/macos
-          key: idroid-macos-sqsh-v2-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
+          key: idroid-macos-sqsh-v3-${{ env.IDROID_SHA }}-26B131-b${{ env.SQSH_BLOCK_SIZE }}-z${{ env.SQSH_ZSTD_LEVEL }}
 
       - name: Build immutable xcode.sqsh
         if: steps.cache-xcode.outputs.cache-hit != 'true'

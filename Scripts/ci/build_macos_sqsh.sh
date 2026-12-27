@@ -160,10 +160,11 @@ IDROID_HEADLESS_MACOS=1 "${BIN_DIR}/fwprep" install \
   -ikernel "${BIN_DIR}/ikernel" \
   -device MacBookAir10,1
 
-echo "[prune] trimming unused GUI, hardware firmware, ML/GPU/AR assets..."
+echo "[prune] trimming unused GUI apps and static non-CLI media/ML assets..."
+# Keep system/daemon directories intact (DriverKit, Cryptexes/OS/Extensions, HIDPlugins,
+# Accessibility, Spotlight, UnifiedAssetFramework, cups, ManagedClient, GPUCompiler, CoreFP,
+# CoreKE, CoreLSKD, GeoKit, AMPDevices, OpenCL, Metal*) so launchd daemons stay healthy.
 rm -rf "$FW" \
-  "${ROOT}/System/DriverKit" \
-  "${ROOT}/System/Cryptexes/OS/System/Library/Extensions" \
   "${ROOT}/System/Library/Templates" \
   "${ROOT}/System/Library/ExtensionKit" \
   "${ROOT}/System/Library/Components" \
@@ -175,23 +176,12 @@ rm -rf "$FW" \
   "${ROOT}/System/Library/UserNotifications" \
   "${ROOT}/System/Library/ScreenTime" \
   "${ROOT}/System/Library/SetupAssistant" \
-  "${ROOT}/System/Library/FlowTools" \
-  "${ROOT}/System/Library/HIDPlugins" \
-  "${ROOT}/System/Library/Tcl" \
-  "${ROOT}/System/Library/Spotlight" \
-  "${ROOT}/System/Library/Accessibility" \
-  "${ROOT}/System/Library/Snippets" \
-  "${ROOT}/System/Library/Messages" \
-  "${ROOT}/System/Library/UnifiedAssetFramework" \
   "${ROOT}/usr/standalone" \
   "${ROOT}/usr/share/firmware" \
   "${ROOT}/usr/share/tokenizer" \
   "${ROOT}/usr/share/morphun" \
   "${ROOT}/usr/share/langid" \
   "${ROOT}/usr/share/germantok" \
-  "${ROOT}/usr/share/cups" \
-  "${ROOT}/usr/share/httpd" \
-  "${ROOT}/usr/share/snmp" \
   "${ROOT}/usr/share/examples" \
   "${ROOT}/usr/share/doc" \
   "${ROOT}/usr/share/man" \
@@ -200,7 +190,6 @@ rm -rf "$FW" \
   "${ROOT}/usr/share/dict" \
   "${ROOT}/Library/Desktop Pictures" \
   "${ROOT}/Library/Audio" \
-  "${ROOT}/Library/Printers" \
   "${ROOT}/Library/Input Methods" \
   "${ROOT}/Library/User Pictures" \
   "${ROOT}/Library/Screen Savers" \
@@ -218,77 +207,42 @@ rm -rf "$FW" \
   "${ROOT}/System/Library/CoreServices"/Photos*.app \
   "${ROOT}/System/Library/CoreServices/ScreenSaverEngine.app" \
   "${ROOT}/System/Library/CoreServices/SystemUIServer.app" \
-  "${ROOT}/System/Library/CoreServices/BluetoothUIService.app" \
-  "${ROOT}/System/Library/CoreServices/MenuBarAgent.app" \
-  "${ROOT}/System/Library/CoreServices/WindowManager.app" \
-  "${ROOT}/System/Library/CoreServices/ManagedClient.app" \
-  "${ROOT}/System/Library/CoreServices/Certificate Assistant.app" \
-  "${ROOT}/System/Library/CoreServices/AVB Configuration.app" \
-  "${ROOT}/System/Library/CoreServices/UniversalControl.app" \
-  "${ROOT}/System/Library/CoreServices/Applications" \
-  "${ROOT}/System/Library/CoreServices/RemoteManagement" \
   "${ROOT}/System/Library/CoreServices/RawCameraSupport.bundle"
 
 # Keep CoreTypes.bundle/Contents/Info.plist (UTI definitions), prune Finder .icns icons (~200 MiB).
 rm -f "${ROOT}/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/"*.icns
 
-# Prune bulk non-CLI PrivateFrameworks (all linked dylibs reside in dyld_shared_cache_arm64e;
-# SFSymbols, FontServices, CoreUI, IconServices, CoreSVG, QuartzCore, CoreImage stay intact).
+# Prune static ML/AR/media PrivateFrameworks with zero LaunchDaemon/LaunchAgent references
+# (all linked dylibs reside in dyld_shared_cache_arm64e; SFSymbols, FontServices, CoreUI,
+# IconServices, CoreSVG, QuartzCore, CoreImage, GPUCompiler, CoreFP, etc. stay intact).
 PRUNE_PRIVATE_FRAMEWORKS=(
   CoreRE.framework
-  GPUCompiler.framework
   FRC.framework
-  CoreFP.framework
   CVNLP.framework
   TextToSpeechMauiSupport.framework
   CoreMLOdie.framework
-  GESS.framework
-  VisualLookUp.framework
-  HomeKitDaemonLegacy.framework
-  MediaAnalysis.framework
   AvatarKitContent.framework
-  Vista.framework
   CoreSceneUnderstanding.framework
-  EmbeddingCore.framework
   VisionCore.framework
   CoreHandwriting.framework
-  TextRecognition.framework
   VoiceServices.framework
-  VideoProcessing.framework
   CoreUSDEdit.framework
   Slideshows.framework
-  SpotlightResources.framework
-  ToneLibrary.framework
-  SiriUI.framework
-  SiriTTSService.framework
-  SiriSetup.framework
-  AppleDepth.framework
-  TuriCore.framework
-  CoreLSKD.framework
-  CoreKE.framework
-  AMPDevices.framework
-  ScreenReader.framework
-  GameStoreKit.framework
-  GeoKit.framework
-  MXI.framework
-  RemoteCompositorServices.framework
 )
 for fw in "${PRUNE_PRIVATE_FRAMEWORKS[@]}"; do
   rm -rf "${ROOT}/System/Library/PrivateFrameworks/${fw}"
 done
 
-# Prune heavy ML/GPU/audio framework resources & legacy Ruby (keep framework bundles & Info.plist).
+# Prune heavy ML/audio framework resources & legacy Ruby (keep framework bundles & Info.plist,
+# and keep Metal*/OpenCL resources intact).
 rm -rf "${ROOT}/System/Library/Frameworks/Ruby.framework"
 PRUNE_FRAMEWORK_RESOURCES=(
   Vision.framework
-  MetalPerformanceShaders.framework
-  MetalPerformancePrimitives.framework
   CreateML.framework
   CreateMLComponents.framework
   PHASE.framework
   SoundAnalysis.framework
   MusicUnderstanding.framework
-  OpenCL.framework
 )
 for fw in "${PRUNE_FRAMEWORK_RESOURCES[@]}"; do
   rm -rf "${ROOT}/System/Library/Frameworks/${fw}/Versions/A/Resources" \
@@ -302,10 +256,8 @@ find "$ROOT/System/Library" \( \
   -name '*.espresso.weights' -o \
   -name '*.espresso.net' -o \
   -name '*.espresso.shape' -o \
-  -name '*.espresso.hwx' -o \
   -name '*.bnnsir' -o \
   -name '*.mil' -o \
-  -name '*.rtlib' -o \
   -name '*.gguf' -o \
   -name '*.safetensors' \
 \) -prune -exec rm -rf {} +
@@ -320,7 +272,8 @@ du -sh "$ROOT/System/Library"/* 2>/dev/null | sort -hr | awk 'NR<=12' || true
 echo "[prune] top directories under ${ROOT}/System/Library/PrivateFrameworks:"
 du -sh "$ROOT/System/Library/PrivateFrameworks"/* 2>/dev/null | sort -hr | awk 'NR<=12' || true
 
-# Configure headless launchd: disable WindowServer and register uid 501 (darwin) runner daemon.
+# Configure headless launchd: disable WindowServer, strip entries whose binaries were pruned,
+# and register the uid 501 (darwin) runner daemon.
 mkdir -p "${ROOT}/System/Library/LaunchDaemons" "${ROOT}/Users/darwin" "${ROOT}/work" "${ROOT}/private/tmp"
 cat <<'EOF' > "${ROOT}/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -348,16 +301,28 @@ EOF
 chmod 444 "${ROOT}/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"
 
 chmod u+w "${ROOT}/System/Library/xpc/launchd.plist"
-python3 - "${ROOT}/System/Library/xpc/launchd.plist" <<'PYEOF'
-import plistlib, sys
+python3 - "${ROOT}" "${ROOT}/System/Library/xpc/launchd.plist" <<'PYEOF'
+import os, plistlib, sys
 
-p = sys.argv[1]
+root, p = sys.argv[1], sys.argv[2]
 with open(p, "rb") as f:
     d = plistlib.load(f)
 ld = d.get("LaunchDaemons", {})
+removed = 0
 for k in list(ld.keys()):
     if "WindowServer" in k:
         del ld[k]
+        removed += 1
+        continue
+    entry = ld[k]
+    if not isinstance(entry, dict):
+        continue
+    args = entry.get("ProgramArguments")
+    prog = args[0] if isinstance(args, list) and args and isinstance(args[0], str) else entry.get("Program")
+    if isinstance(prog, str) and prog.startswith("/") and not prog.startswith(("/var/", "/tmp/", "/etc/")):
+        if not os.path.lexists(os.path.join(root, prog.lstrip("/"))):
+            del ld[k]
+            removed += 1
 ld["/System/Library/LaunchDaemons/dev.carrierswitch.runner.plist"] = {
     "Label": "dev.carrierswitch.runner",
     "ProgramArguments": ["/bin/bash", "/Users/darwin/run.sh"],
@@ -370,6 +335,7 @@ d["LaunchDaemons"] = ld
 d.pop("SystemLibraryTreeState", None)
 with open(p, "wb") as f:
     plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+print(f"[launchd] pruned {removed} missing/GUI entries from launchd.plist", flush=True)
 PYEOF
 chmod 444 "${ROOT}/System/Library/xpc/launchd.plist"
 
