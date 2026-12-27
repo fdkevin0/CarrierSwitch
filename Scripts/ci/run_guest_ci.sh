@@ -10,6 +10,8 @@ set -euo pipefail
 MERGED_ROOT="${IDROID_MERGED_ROOT:-/tmp/idroid-mount/merged}"
 IKERNEL="${IDROID_IKERNEL:-/tmp/idroid-cache/bin/ikernel}"
 TIMEOUT="${GUEST_TIMEOUT_SEC:-420}"
+BOOT_TIMEOUT_SEC="${GUEST_BOOT_TIMEOUT_SEC:-25}"
+MAX_BOOT_ATTEMPTS="${GUEST_MAX_BOOT_ATTEMPTS:-3}"
 METRICS_FILE="${CI_METRICS_FILE:-}"
 
 while [ "$#" -gt 0 ]; do
@@ -118,66 +120,97 @@ echo "unit_tests_end=$(now_ts)" >> "$TS_FILE"
 SCRIPT
 
 chmod 755 "$GUEST_SCRIPT"
-rm -f "$GUEST_LOG" "$GUEST_RC"
 
-T_HOST_START="$(date +%s.%N)"
-setsid "$IKERNEL" --root "$MERGED_ROOT" --panel-port 0 /sbin/launchd > "$LAUNCHD_LOG" 2>&1 &
-IK_PID=$!
-
+IK_PID=""
 cleanup_ikernel() {
-  kill -TERM -"$IK_PID" 2>/dev/null || true
-  sleep 0.2
-  kill -KILL -"$IK_PID" 2>/dev/null || true
-  wait "$IK_PID" 2>/dev/null || true
+  if [ -n "${IK_PID:-}" ]; then
+    kill -TERM -"$IK_PID" 2>/dev/null || true
+    sleep 0.2
+    kill -KILL -"$IK_PID" 2>/dev/null || true
+    wait "$IK_PID" 2>/dev/null || true
+    IK_PID=""
+  fi
 }
 trap cleanup_ikernel EXIT
 
-LAST_LINES=0
-START_TS="$(date +%s)"
 RC=""
-while true; do
-  NOW="$(date +%s)"
-  ELAPSED=$((NOW - START_TS))
-  if [ -f "$GUEST_LOG" ]; then
-    CUR_LINES="$(wc -l < "$GUEST_LOG" || echo 0)"
-    if [ "$CUR_LINES" -gt "$LAST_LINES" ]; then
-      sed -n "$((LAST_LINES + 1)),${CUR_LINES}p" "$GUEST_LOG"
-      LAST_LINES="$CUR_LINES"
-    fi
-  fi
-  if [ -f "$GUEST_RC" ]; then
+for ((attempt = 1; attempt <= MAX_BOOT_ATTEMPTS; attempt++)); do
+  rm -f "$GUEST_LOG" "$GUEST_RC" "${GUEST_RC}.tmp"
+  T_HOST_START="$(date +%s.%N)"
+  setsid "$IKERNEL" --root "$MERGED_ROOT" --panel-port 0 /sbin/launchd > "$LAUNCHD_LOG" 2>&1 &
+  IK_PID=$!
+
+  LAST_LINES=0
+  START_TS="$(date +%s)"
+  GUEST_BOOTED=0
+  BOOT_RETRY=0
+  while true; do
+    NOW="$(date +%s)"
+    ELAPSED=$((NOW - START_TS))
     if [ -f "$GUEST_LOG" ]; then
+      GUEST_BOOTED=1
       CUR_LINES="$(wc -l < "$GUEST_LOG" || echo 0)"
       if [ "$CUR_LINES" -gt "$LAST_LINES" ]; then
         sed -n "$((LAST_LINES + 1)),${CUR_LINES}p" "$GUEST_LOG"
+        LAST_LINES="$CUR_LINES"
       fi
     fi
-    RC="$(cat "$GUEST_RC")"
-    echo "[run_guest_ci] guest exited with status ${RC} after ${ELAPSED}s"
-    break
-  fi
-  if ! kill -0 "$IK_PID" 2>/dev/null; then
-    echo "[run_guest_ci] ERROR: ikernel exited unexpectedly after ${ELAPSED}s" >&2
-    echo "[run_guest_ci] --- launchd.log tail ---" >&2
-    tail -n 60 "$LAUNCHD_LOG" >&2 || true
-    exit 1
-  fi
-  if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-    echo "[run_guest_ci] ERROR: timed out after ${TIMEOUT}s" >&2
-    echo "[run_guest_ci] --- active processes ---" >&2
-    ps -eo pid,ppid,pgid,stat,etimes,comm --sort=pid 2>/dev/null | tail -n 80 >&2 || true
-    echo "[run_guest_ci] --- launchd.log tail ---" >&2
-    tail -n 60 "$LAUNCHD_LOG" >&2 || true
-    if [ -f "$GUEST_LOG" ]; then
-      echo "[run_guest_ci] --- run.log tail ---" >&2
-      tail -n 40 "$GUEST_LOG" >&2 || true
+    if [ -f "$GUEST_RC" ]; then
+      if [ -f "$GUEST_LOG" ]; then
+        CUR_LINES="$(wc -l < "$GUEST_LOG" || echo 0)"
+        if [ "$CUR_LINES" -gt "$LAST_LINES" ]; then
+          sed -n "$((LAST_LINES + 1)),${CUR_LINES}p" "$GUEST_LOG"
+        fi
+      fi
+      RC="$(cat "$GUEST_RC")"
+      echo "[run_guest_ci] guest exited with status ${RC} after ${ELAPSED}s"
+      break
     fi
-    exit 124
-  fi
-  sleep 0.2
-done
+    if ! kill -0 "$IK_PID" 2>/dev/null; then
+      if [ "$GUEST_BOOTED" -eq 0 ] && [ "$attempt" -lt "$MAX_BOOT_ATTEMPTS" ]; then
+        echo "[run_guest_ci] launchd boot attempt ${attempt}/${MAX_BOOT_ATTEMPTS} stalled (no guest log; ikernel exited after ${ELAPSED}s); retrying..." >&2
+        BOOT_RETRY=1
+        break
+      fi
+      echo "[run_guest_ci] ERROR: ikernel exited unexpectedly after ${ELAPSED}s" >&2
+      echo "[run_guest_ci] --- launchd.log tail ---" >&2
+      tail -n 60 "$LAUNCHD_LOG" >&2 || true
+      exit 1
+    fi
+    if [ "$GUEST_BOOTED" -eq 0 ] && [ "$ELAPSED" -ge "$BOOT_TIMEOUT_SEC" ]; then
+      if [ "$attempt" -lt "$MAX_BOOT_ATTEMPTS" ]; then
+        echo "[run_guest_ci] launchd boot attempt ${attempt}/${MAX_BOOT_ATTEMPTS} stalled (no guest log after ${BOOT_TIMEOUT_SEC}s); retrying..." >&2
+        BOOT_RETRY=1
+        break
+      fi
+      echo "[run_guest_ci] ERROR: launchd boot stalled on all ${MAX_BOOT_ATTEMPTS} attempts (no guest log after ${BOOT_TIMEOUT_SEC}s)" >&2
+      echo "[run_guest_ci] --- active processes ---" >&2
+      ps -eo pid,ppid,pgid,stat,etimes,comm --sort=pid 2>/dev/null | tail -n 80 >&2 || true
+      echo "[run_guest_ci] --- launchd.log tail ---" >&2
+      tail -n 60 "$LAUNCHD_LOG" >&2 || true
+      exit 124
+    fi
+    if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
+      echo "[run_guest_ci] ERROR: timed out after ${TIMEOUT}s" >&2
+      echo "[run_guest_ci] --- active processes ---" >&2
+      ps -eo pid,ppid,pgid,stat,etimes,comm --sort=pid 2>/dev/null | tail -n 80 >&2 || true
+      echo "[run_guest_ci] --- launchd.log tail ---" >&2
+      tail -n 60 "$LAUNCHD_LOG" >&2 || true
+      if [ -f "$GUEST_LOG" ]; then
+        echo "[run_guest_ci] --- run.log tail ---" >&2
+        tail -n 40 "$GUEST_LOG" >&2 || true
+      fi
+      exit 124
+    fi
+    sleep 0.2
+  done
 
-cleanup_ikernel
+  cleanup_ikernel
+  if [ "$BOOT_RETRY" -eq 1 ]; then
+    continue
+  fi
+  break
+done
 trap - EXIT
 
 if [ "$RC" != "0" ]; then
