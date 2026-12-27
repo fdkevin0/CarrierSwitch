@@ -3,7 +3,7 @@
 #   1. uid 501 identity & patched chmod 000 EACCES enforcement check
 #   2. ./Scripts/format.sh --check
 #   3. FORCE_SOFTWARE_RENDERER=1 xcodebuild build -sdk iphoneos (Release, .build/idroid-dd)
-#   4. swift test --package-path Packages/CarrierSwitchCore
+#   4. swift test --package-path Packages/CarrierSwitchCore --scratch-path .build/swiftpm
 # Emits phase timings and verifies compiled CarrierSwitch.app outputs.
 set -euo pipefail
 
@@ -113,7 +113,7 @@ echo "xcodebuild_end=$(now_ts)" >> "$TS_FILE"
 # Phase 4: SwiftPM CarrierSwitchCore unit tests as guest uid 501.
 echo "[guest] phase 4: swift test CarrierSwitchCore"
 test "$(id -u)" -eq 501
-swift test --package-path Packages/CarrierSwitchCore
+swift test --package-path Packages/CarrierSwitchCore --scratch-path .build/swiftpm
 echo "unit_tests_end=$(now_ts)" >> "$TS_FILE"
 SCRIPT
 

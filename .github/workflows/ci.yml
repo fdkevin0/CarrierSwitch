@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -s)" = "Linux" && test "$(uname -m)" = "aarch64"
-          mkdir -p /tmp/idroid-cache/bin /tmp/idroid-cache/rcodesign /tmp/idroid-cache/macos /tmp/idroid-cache/xcode /tmp/idroid-mount .build/idroid-dd Packages/CarrierSwitchCore/.build
+          mkdir -p /tmp/idroid-cache/bin /tmp/idroid-cache/rcodesign /tmp/idroid-cache/macos /tmp/idroid-cache/xcode /tmp/idroid-mount .build/idroid-dd .build/swiftpm
           T_MTIME_0="$(date +%s.%N)"
           python3 Scripts/ci/restore_git_mtimes.py
           T_MTIME_1="$(date +%s.%N)"
@@ -103,10 +103,10 @@ jobs:
         with:
           path: |
             .build/idroid-dd
-            Packages/CarrierSwitchCore/.build
-          key: idroid-build-v2-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
+            .build/swiftpm
+          key: idroid-build-v3-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
           restore-keys: |
-            idroid-build-v2-
+            idroid-build-v3-
 
       - name: Record cache restore timings
         run: |
@@ -219,8 +219,8 @@ jobs:
         with:
           path: |
             .build/idroid-dd
-            Packages/CarrierSwitchCore/.build
-          key: idroid-build-v2-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
+            .build/swiftpm
+          key: idroid-build-v3-${{ hashFiles('CarrierSwitch/**', 'Packages/**', 'Config/**', 'CarrierSwitch.xcodeproj/**') }}
 
       - name: Package & verify all 3 IPA/TIPA variants (rcodesign + verify_ipa.py)
         run: ./Scripts/ci/package_and_verify_linux.sh --metrics-out "$CI_METRICS_FILE"
