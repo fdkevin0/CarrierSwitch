@@ -716,7 +716,6 @@ def verify_ipa(
     bundle_id: str,
     app_group: str | None = None,
     trollstore_app_id: str | None = None,
-    dump_der_path: str | Path | None = None,
 ) -> bytes:
     """Verify an .ipa or .tipa archive and return its CoreEntitlements DER payload bytes."""
     path = Path(archive_path)
@@ -779,10 +778,6 @@ def verify_ipa(
                 raise VerificationError("Fat Mach-O slices have differing DER entitlements blobs")
 
     assert der_payload is not None
-    if dump_der_path is not None:
-        out = Path(dump_der_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(der_payload)
     return der_payload
 
 
@@ -812,12 +807,6 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="Expected application-identifier (required for --variant trollstore).",
     )
     parser.add_argument(
-        "--dump-der",
-        default=None,
-        metavar="OUT_DER",
-        help="Write the verified 0xFADE7172 ASN.1 DER payload to this path.",
-    )
-    parser.add_argument(
         "archive",
         help="Path to the .ipa or .tipa archive to verify.",
     )
@@ -834,7 +823,6 @@ def main(argv: list[str] | None = None) -> int:
             bundle_id=args.bundle_id,
             app_group=args.app_group,
             trollstore_app_id=args.trollstore_app_id,
-            dump_der_path=args.dump_der,
         )
     except VerificationError as exc:
         print(f"FAIL [{args.variant}] {args.archive}: {exc}", file=sys.stderr)

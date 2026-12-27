@@ -15,8 +15,6 @@ INSTALL_ONLY=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --rcodesign-dir) RCODESIGN_CACHE_DIR="$2"; shift 2 ;;
-    --app-path) APP_PATH="$2"; shift 2 ;;
     --metrics-out) METRICS_FILE="$2"; shift 2 ;;
     --install-only) INSTALL_ONLY=1; shift ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
@@ -54,14 +52,6 @@ T0="$(date +%s.%N)"
 install_rcodesign
 
 RCODESIGN_BIN="${RCODESIGN_CACHE_DIR}/rcodesign"
-# Scrub RCODESIGN_* env vars before invoking rcodesign (figment rejects unknown RCODESIGN_* keys).
-(
-  bin="$RCODESIGN_BIN"
-  for var in "${!RCODESIGN_@}"; do
-    unset "$var"
-  done
-  exec "$bin" --version
-)
 
 if [ "$INSTALL_ONLY" -eq 1 ]; then
   exit 0

@@ -39,19 +39,6 @@ public enum CarrierTarget: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var shortName: String {
-        switch self {
-        case .cmcc:
-            return "CMCC"
-        case .cmhk:
-            return "CMHK"
-        case .ctm:
-            return "CTM"
-        case .nonPublic:
-            return "NonPublic"
-        }
-    }
-
     public var primaryBundleFileName: String {
         defaultPaths.last?.lastComponent ?? ""
     }
@@ -586,10 +573,10 @@ public final class CarrierSwitchModel {
             let outcome = await runSlotWrite(
                 slot: slot,
                 activity: .working,
-                precondition: { slotStatus in
-                    slotStatus?.accessReady == true && slotStatus?.directoryLocked != locked
+                prepare: { slotStatus in
+                    slotStatus?.accessReady == true && slotStatus?.directoryLocked != locked ? () : nil
                 },
-                operation: { engine, targetSlot in
+                operation: { engine, targetSlot, _ in
                     engine.setBundleLinksLocked(locked, slot: targetSlot)
                 }
             )
@@ -618,11 +605,11 @@ public final class CarrierSwitchModel {
             let outcome = await runSlotWrite(
                 slot: slot,
                 activity: .switching(target),
-                precondition: { slotStatus in
+                prepare: { slotStatus in
                     slotStatus?.isLinkHealthy == true
-                        && CarrierTarget.from(path: slotStatus?.linkTarget) != target
+                        && CarrierTarget.from(path: slotStatus?.linkTarget) != target ? () : nil
                 },
-                operation: { engine, targetSlot in
+                operation: { engine, targetSlot, _ in
                     engine.switchLink(
                         slot: targetSlot,
                         targets: targets,
@@ -701,8 +688,8 @@ public final class CarrierSwitchModel {
             let outcome = await runSlotWrite(
                 slot: slot,
                 activity: .working,
-                precondition: { _ in true },
-                operation: { engine, targetSlot in
+                prepare: { _ in () },
+                operation: { engine, targetSlot, _ in
                     engine.deleteBackups(slot: targetSlot, backupNames: names)
                 }
             )
@@ -864,20 +851,6 @@ public final class CarrierSwitchModel {
             slot: slot
         )
         saveBackupRecords()
-    }
-
-    private func runSlotWrite<Value: Equatable & Sendable>(
-        slot: CarrierSlot,
-        activity nextActivity: Activity,
-        precondition: (WorkspaceStatus?) -> Bool,
-        operation: @escaping @Sendable (CarrierEngine, CarrierSlot) -> EngineOutcome<Value>
-    ) async -> EngineOutcome<Value>? {
-        await runSlotWrite(
-            slot: slot,
-            activity: nextActivity,
-            prepare: { precondition($0) ? () : nil },
-            operation: { engine, targetSlot, _ in operation(engine, targetSlot) }
-        )
     }
 
     private func runSlotWrite<Prepared: Sendable, Value: Equatable & Sendable>(

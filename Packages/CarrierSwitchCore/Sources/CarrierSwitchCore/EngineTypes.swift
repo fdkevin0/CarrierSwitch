@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
+public struct POSIXPath: Hashable, Sendable, CustomStringConvertible {
     public let rawValue: String
 
     public var description: String { rawValue }
@@ -65,20 +65,6 @@ public struct POSIXPath: Hashable, Codable, Sendable, CustomStringConvertible {
         let joined = rawValue == "/" ? "/\(component)" : "\(rawValue)/\(component)"
         return POSIXPath(validated: joined)
     }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self)
-        guard let parsed = POSIXPath(raw) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid POSIX path: \(raw)")
-        }
-        self = parsed
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
 }
 
 public enum CarrierPaths {
@@ -126,16 +112,6 @@ public struct DirectoryMode: RawRepresentable, Hashable, Codable, Sendable, Cust
 
     public func appliedTo(existingMode: mode_t) -> mode_t {
         mode_t((UInt32(existingMode) & 0o7000) | (rawValue & 0o777))
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        self.init(rawValue: try container.decode(UInt32.self))
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
     }
 }
 
@@ -243,15 +219,6 @@ public enum ResolvedTarget: Equatable, Sendable {
     case verified(POSIXPath)
     case unverified(POSIXPath, errno: Int32)
     case missing
-
-    public var path: POSIXPath? {
-        switch self {
-        case .verified(let path), .unverified(let path, _):
-            return path
-        case .missing:
-            return nil
-        }
-    }
 }
 
 public struct BackupDeleteFailure: Equatable, Sendable {
@@ -437,13 +404,6 @@ public struct EngineOutcome<Value: Equatable & Sendable>: Equatable, Sendable {
     public let directoryModeBefore: DirectoryMode?
     public let warnings: [EngineWarning]
 
-    public var value: Value? {
-        if case .success(let value) = result {
-            return value
-        }
-        return nil
-    }
-
     public var failure: EngineFailure? {
         if case .failure(let failure) = result {
             return failure
@@ -451,10 +411,8 @@ public struct EngineOutcome<Value: Equatable & Sendable>: Equatable, Sendable {
         return nil
     }
 
-    public var error: EngineError? { failure?.error }
     public var isSuccess: Bool { failure == nil }
     public var directoryModeAfter: DirectoryMode? { status.directoryMode }
-    public var lockedAfter: Bool { status.directoryLocked }
 
     public init(
         result: Result<Value, EngineFailure>,

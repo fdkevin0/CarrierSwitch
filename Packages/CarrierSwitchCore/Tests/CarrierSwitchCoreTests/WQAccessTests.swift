@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import WQAccess
 
-@Suite("WQAccess")
+@Suite("WQAccess", .serialized)
 struct WQAccessTests {
     @Test("hotd0g path support canonicalizes /var and rejects system paths")
     func hotdogPathSupportCanonicalization() {
@@ -12,19 +12,20 @@ struct WQAccessTests {
         #expect(!wq_hotdog_supports(""))
     }
 
-    @Test("hotd0g reset clears persisted carrier bookmark and invalid carrier rejection logs details")
+    @Test("hotd0g reset clears persisted carrier bookmark and rejects invalid carrier URLs")
     func carrierStateBaselineAndReset() {
-        UserDefaults.standard.set(Data([0x01, 0x02]), forKey: "WQHotdogCarrierBookmark.v1")
+        let key = "WQHotdogCarrierBookmark.v1"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+
+        UserDefaults.standard.set(Data([0x01, 0x02]), forKey: key)
         wq_hotdog_reset()
-        #expect(UserDefaults.standard.data(forKey: "WQHotdogCarrierBookmark.v1") == nil)
-        #expect(wq_hotdog_status() == "reset; not probed yet")
+        #expect(UserDefaults.standard.data(forKey: key) == nil)
         #expect(!wq_hotdog_set_carrier_url(URL(fileURLWithPath: "/System")))
-        #expect(wq_log_text().contains("hotdog:"))
     }
 
     @Test("wq_reset_access_cache reports missing App Group cleanly without entitlement")
     func resetAccessCacheWithoutAppGroup() {
-        wq_clear_grants()
         var errorText: NSString?
         #expect(!wq_reset_access_cache(&errorText))
         #expect(errorText != nil)

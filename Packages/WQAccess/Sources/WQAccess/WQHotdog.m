@@ -29,9 +29,7 @@
 
 #import "WQHotdog.h"
 #import "WQAccess.h"           // wq_log
-#import "WQAccessSafety.h"     // WQSiriClientBundleID
-#define WQLocalized(s) (s)
-#define WQLocalizedFormat(fmt, ...) [NSString stringWithFormat:(fmt), __VA_ARGS__]
+#import "WQAccessSafety.h"     // WQSiriClientBundleID, WQNormPath, WQSandboxConsume, WQSandboxRelease
 #import <objc/message.h>
 #import <TargetConditionals.h>
 #import <dlfcn.h>
@@ -50,7 +48,6 @@
 // The daemon's reply carries three arguments. A bare (id) reply block yields a
 // misleading INTERRUPTED error, so the signature must match exactly.
 @protocol WQHDVoiceShortcuts <NSObject>
-- (void)getVoiceShortcutsWithCompletion:(void (^)(NSArray *shortcuts, NSError *error))completion;
 - (void)resolveBookmarkData:(NSData *)data
                  completion:(void (^)(FPSandboxingURLWrapper *wrapper, NSData *bookmark, NSError *error))completion;
 @end
@@ -230,27 +227,9 @@ static BOOL wq_hd_connect_single(int (^settled)(void), BOOL (^attempt)(void))
 static id wq_hd_take_connection(void);
 static void wq_hd_close_connection(id connection);
 
-#pragma mark - sandbox extension primitives (resolved like worse_query does)
+#pragma mark - sandbox extension helpers
 
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
-static int64_t wq_hd_consume(const char *token)
-{
-    typedef int64_t (*consume_fn)(const char *);
-    static consume_fn consume;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ consume = (consume_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_consume"); });
-    return consume ? consume(token) : -1;
-}
-
-static void wq_hd_release(int64_t handle)
-{
-    typedef int (*release_fn)(int64_t);
-    static release_fn release;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ release = (release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release"); });
-    if (release && handle >= 0) release(handle);
-}
-
 // The extra extensions a reply carries were consumed and never released.
 // The kernel limits how many extensions a process holds, and WQAccess keeps
 // its own grants under that (192); these weren't counted, so with them on
@@ -270,7 +249,7 @@ static void wq_hd_hold_extra(int64_t handle, NSString *kind)
     NSMutableArray<NSNumber *> *old = [NSMutableArray new];
     while (held.count > 32) { [old addObject:held.firstObject]; [held removeObjectAtIndex:0]; }
     [lock unlock];
-    for (NSNumber *h in old) wq_hd_release(h.longLongValue);
+    for (NSNumber *h in old) WQSandboxRelease(h.longLongValue);
 }
 
 static int64_t wq_hd_consume_scope(NSData *scope)
@@ -279,7 +258,7 @@ static int64_t wq_hd_consume_scope(NSData *scope)
     NSMutableData *z = [scope mutableCopy];
     char nul = 0;
     [z appendBytes:&nul length:1];
-    return wq_hd_consume((const char *)z.bytes);
+    return WQSandboxConsume((const char *)z.bytes);
 }
 
 #endif
@@ -309,12 +288,6 @@ static NSString *const kMobileRoot = @"/private/var/mobile";
 static NSString *const kPhotosProvider = @"com.apple.mobileslideshow.PhotosFileProvider";
 static NSString *const kLocalStorageProvider = @"com.apple.FileProvider.LocalStorage";
 
-static NSString *wq_hd_norm(NSString *path)
-{
-    // Standardize first, then canonicalize /var -> /private/var via the shared helper.
-    return WQCanonicalVarPath((path ?: @"").stringByStandardizingPath);
-}
-
 static BOOL wq_hd_under(NSString *path, NSString *root)
 {
     return [path isEqualToString:root] || [path hasPrefix:[root stringByAppendingString:@"/"]];
@@ -322,7 +295,7 @@ static BOOL wq_hd_under(NSString *path, NSString *root)
 
 BOOL wq_hotdog_supports(NSString *path)
 {
-    NSString *canonical = wq_hd_norm(path);
+    NSString *canonical = WQNormPath(path);
     BOOL supported = [canonical isEqualToString:kMobileRoot] ||
                      wq_hd_under(canonical, kContainersRoot) ||
                      wq_hd_under(canonical, kMediaRoot) ||
@@ -840,7 +813,7 @@ static BOOL wq_hd_carrier(NSData **outBM, NSString **outBlob)
     gHDCarrierSearchFailed = !ok;
     [lock unlock];
     if (!ok) {
-        NSString *reason = WQLocalized(@"no FileProvider carrier; choose a folder under On My iPhone");
+        NSString *reason = @"no FileProvider carrier; choose a folder under On My iPhone";
         wq_log(@"hotdog: %@", reason);
         wq_hd_set_status(reason);
     } else if (outBM && outBlob) {
@@ -930,13 +903,9 @@ void wq_hotdog_reset(void)
 
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 
-typedef struct __SecTask *WQHDTaskRef;
-extern WQHDTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
-extern CFTypeRef SecTaskCopyValueForEntitlement(WQHDTaskRef task, CFStringRef entitlement, CFErrorRef *error);
-
 static BOOL wq_hd_bool_entitlement(CFStringRef key)
 {
-    WQHDTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    WQSecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
     if (!task) return NO;
     CFTypeRef value = SecTaskCopyValueForEntitlement(task, key, NULL);
     CFRelease(task);
@@ -946,35 +915,20 @@ static BOOL wq_hd_bool_entitlement(CFStringRef key)
     return on;
 }
 
-extern CFStringRef SecTaskCopySigningIdentifier(WQHDTaskRef task, CFErrorRef *error);
-
-// Whether LaunchServices has a record of WQ Files under this bundle ID, as
+// Whether LaunchServices has a record of CarrierSwitch under this bundle ID, as
 // siriactionsd asks it (+[LSBundleRecord bundleRecordWithBundleIdentifier:
-// allowPlaceholder:error:]): 1 yes, 0 no, -1 couldn't ask. WQ Files' sandbox
-// refuses lookups by ID, even its own (-10814, -54 on iPadOS 27.0.1), so it
-// asks for the current process's record and compares the ID.
+// allowPlaceholder:error:]): 1 yes, 0 no, -1 couldn't ask.
 static int wq_hd_ls_record_exists(NSString *bundleID)
 {
     Class bundleRecord = NSClassFromString(@"LSBundleRecord");
     SEL current = NSSelectorFromString(@"bundleRecordForCurrentProcess");
-    if ([bundleRecord respondsToSelector:current]) {
-        id record = ((id (*)(id, SEL))objc_msgSend)(bundleRecord, current);
-        if (!record) return 0;
-        SEL identifier = NSSelectorFromString(@"bundleIdentifier");
-        if (![record respondsToSelector:identifier]) return -1;
-        NSString *recorded = ((id (*)(id, SEL))objc_msgSend)(record, identifier);
-        return [recorded isKindOfClass:NSString.class] && [recorded isEqualToString:bundleID] ? 1 : 0;
-    }
-    // iOS 15/16 may not have it: the older proxy answers for its own app.
-    Class proxyClass = NSClassFromString(@"LSApplicationProxy");
-    SEL forIdentifier = NSSelectorFromString(@"applicationProxyForIdentifier:");
-    SEL installed = NSSelectorFromString(@"isInstalled");
-    if ([proxyClass respondsToSelector:forIdentifier]) {
-        id proxy = ((id (*)(id, SEL, NSString *))objc_msgSend)(proxyClass, forIdentifier, bundleID);
-        if (![proxy respondsToSelector:installed]) return -1;
-        return ((BOOL (*)(id, SEL))objc_msgSend)(proxy, installed) ? 1 : 0;
-    }
-    return -1;
+    if (![bundleRecord respondsToSelector:current]) return -1;
+    id record = ((id (*)(id, SEL))objc_msgSend)(bundleRecord, current);
+    if (!record) return 0;
+    SEL identifier = NSSelectorFromString(@"bundleIdentifier");
+    if (![record respondsToSelector:identifier]) return -1;
+    NSString *recorded = ((id (*)(id, SEL))objc_msgSend)(record, identifier);
+    return [recorded isKindOfClass:NSString.class] && [recorded isEqualToString:bundleID] ? 1 : 0;
 }
 
 // siriactionsd only lets a third-party app connect when LaunchServices has a
@@ -988,7 +942,7 @@ static int wq_hd_ls_record_exists(NSString *bundleID)
 static NSString *wq_hd_identity_check(void)
 {
     NSString *appID = nil, *signing = nil;
-    WQHDTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    WQSecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
     if (task) {
         CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("application-identifier"), NULL);
         if (value && CFGetTypeID(value) == CFStringGetTypeID()) appID = CFBridgingRelease(value);
@@ -999,7 +953,7 @@ static NSString *wq_hd_identity_check(void)
     }
     NSString *seen = WQSiriClientBundleID(appID, signing);
     NSString *installed = NSBundle.mainBundle.bundleIdentifier ?: @"";
-    // Only WQ Files' own record can be asked for; another ID is a mismatch
+    // Only CarrierSwitch's own record can be asked for; another ID is a mismatch
     // whatever LaunchServices says about it.
     int record = seen.length && [seen isEqualToString:installed] ? wq_hd_ls_record_exists(seen) : -1;
     wq_log(@"hotdog: the Siri Shortcuts service identifies CarrierSwitch as \"%@\" (from %@), installed as \"%@\"; LaunchServices record: %@",
@@ -1008,16 +962,16 @@ static NSString *wq_hd_identity_check(void)
                         : signing.length ? @"the signing identifier" : @"neither application-identifier nor signing identifier",
            installed, record == 1 ? @"yes" : record == 0 ? @"no" : @"unknown");
     if (!seen.length)
-        return WQLocalized(@"The Siri Shortcuts service (used by hotd0g) requires an identifiable app signature, but this install has neither an application-identifier nor a signing identifier. Re-sign CarrierSwitch with another tool.");
+        return @"The Siri Shortcuts service (used by hotd0g) requires an identifiable app signature, but this install has neither an application-identifier nor a signing identifier. Re-sign CarrierSwitch with another tool.";
     if (installed.length && ![seen isEqualToString:installed] && WQSiriIDLooksLikeSignulous(seen))
-        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signed as \"%@\" but installed as \"%@\". Re-sign in Signulous with Match provisioning identifier enabled.", seen, installed);
+        return [NSString stringWithFormat:@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signed as \"%@\" but installed as \"%@\". Re-sign in Signulous with Match provisioning identifier enabled.", seen, installed];
     if (installed.length && ![seen isEqualToString:installed])
-        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signature identifies \"%@\" while installed as \"%@\". Re-sign CarrierSwitch so application-identifier matches the bundle ID.", seen, installed);
+        return [NSString stringWithFormat:@"The Siri Shortcuts service (used by hotd0g) rejected a bundle ID mismatch: signature identifies \"%@\" while installed as \"%@\". Re-sign CarrierSwitch so application-identifier matches the bundle ID.", seen, installed];
     // iOS 16 and 17 need the entitlement; iOS 27.0.1 falls back to the signing identifier.
     if (!appID.length)
-        return WQLocalized(@"The Siri Shortcuts service (used by hotd0g) rejected this install because its signature has no application-identifier. Install CarrierSwitch-trollstore.tipa with TrollStore, or re-sign with a provisioning profile.");
+        return @"The Siri Shortcuts service (used by hotd0g) rejected this install because its signature has no application-identifier. Install CarrierSwitch-trollstore.tipa with TrollStore, or re-sign with a provisioning profile.";
     if (record == 0)
-        return WQLocalizedFormat(@"The Siri Shortcuts service (used by hotd0g) has no LaunchServices record for CarrierSwitch (%@) yet. Restart the device (or run uicache if jailbroken).", seen);
+        return [NSString stringWithFormat:@"The Siri Shortcuts service (used by hotd0g) has no LaunchServices record for CarrierSwitch (%@) yet. Restart the device (or run uicache if jailbroken).", seen];
     return nil;
 }
 
@@ -1048,14 +1002,12 @@ static int wq_hd_mach_lookup_status(void)
     return check(getpid(), "mach-lookup", 2, "com.apple.siri.VoiceShortcuts.xpc");
 }
 
-static id<WQHDVoiceShortcuts> gProxy;
 static id gConnection;
 
 static id wq_hd_take_connection(void)
 {
     id old = gConnection;
     gConnection = nil;
-    gProxy = nil;
     return old;
 }
 
@@ -1068,11 +1020,11 @@ static BOOL wq_hd_resolve_bookmark(NSData *bm, NSString **outURL, NSData **outSc
                                    NSTimeInterval timeout, NSString **outError);
 
 // One probe connection, using the daemon's real protocol when available and
-// a local declaration otherwise. Returns the live connection and proxy only
-// after the daemon actually replied: a proxy object is never nil, so a bare
+// a local declaration otherwise. Returns the live connection only after the
+// daemon actually replied: a proxy object is never nil, so a bare
 // "remoteObjectProxy" is not evidence that the service is reachable.
 static BOOL wq_hd_probe_connection(BOOL useLocalProtocol, NSData *selfBM,
-                                   id *outConn, id<WQHDVoiceShortcuts> *outProxy,
+                                   id *outConn,
                                    NSString **outError, NSInteger *outCode)
 {
     Class connClass = NSClassFromString(@"NSXPCConnection");
@@ -1112,7 +1064,6 @@ static BOOL wq_hd_probe_connection(BOOL useLocalProtocol, NSData *selfBM,
         NSRecursiveLock *lock = wq_hd_lock();
         [lock lock];
         if ((__bridge const void *)gConnection == identity) {
-            gProxy = nil;
             gConnection = nil;
             gHDConnected = NO;
         }
@@ -1151,7 +1102,6 @@ static BOOL wq_hd_probe_connection(BOOL useLocalProtocol, NSData *selfBM,
         return NO;
     }
     if (outConn) *outConn = (id)conn;
-    if (outProxy) *outProxy = proxy;
     return YES;
 }
 
@@ -1168,7 +1118,7 @@ static BOOL wq_hd_connect(NSString **outError)
         NSRecursiveLock *lock = wq_hd_lock();
         [lock lock];
         int known = -1;
-        if (gHDConnected && gConnection && gProxy) {
+        if (gHDConnected && gConnection) {
             known = 1;
         } else if (gHDLastConnectFailure && CFAbsoluteTimeGetCurrent() - gHDLastConnectFailure < kWQHDConnectRetry) {
             known = 0;
@@ -1200,17 +1150,16 @@ static BOOL wq_hd_connect_attempt(NSString **outError)
     if (mach > 0) wq_log(@"hotdog: sandbox_check(mach-lookup com.apple.siri.VoiceShortcuts.xpc) = denied (%d)", mach);
 
     id conn = nil;
-    id<WQHDVoiceShortcuts> proxy = nil;
     NSString *error = nil;
     NSInteger code = 0;
-    BOOL ok = wq_hd_probe_connection(NO, selfBM, &conn, &proxy, &error, &code);
+    BOOL ok = wq_hd_probe_connection(NO, selfBM, &conn, &error, &code);
     if (!ok) {
         // A cold siriactionsd can interrupt the first connection (4097).
         usleep(code == 4097 ? 150000 : 300000);
-        ok = wq_hd_probe_connection(NO, selfBM, &conn, &proxy, &error, &code);
+        ok = wq_hd_probe_connection(NO, selfBM, &conn, &error, &code);
         // The real protocol can be missing or have a different reply shape on
         // an older release; the local declaration is the documented fallback.
-        if (!ok) ok = wq_hd_probe_connection(YES, selfBM, &conn, &proxy, &error, &code);
+        if (!ok) ok = wq_hd_probe_connection(YES, selfBM, &conn, &error, &code);
     }
 
     if (!ok) {
@@ -1252,8 +1201,7 @@ static BOOL wq_hd_connect_attempt(NSString **outError)
     if (current) {
         if (gConnection != conn) replaced = gConnection;
         gConnection = conn;
-        gProxy = proxy;
-                gHDConnected = YES;
+        gHDConnected = YES;
         gHDLastConnectFailure = 0;
         gHDLastConnectDetail = nil;
     }
@@ -1355,7 +1303,6 @@ static BOOL wq_hd_resolve_bookmark(NSData *bm, NSString **outPath, NSData **outS
         wq_log(@"hotdog: resolveBookmarkData failed (%@); dropping the connection", reason);
         [lock lock];
         if ((id)gConnection == (id)connection) {
-            gProxy = nil;
             gConnection = nil;
         }
         gHDConnected = NO;
@@ -1454,8 +1401,8 @@ static unsigned long long wq_hd_inode(NSString *path)
             int64_t handle = wq_hd_resolve_item(kLocalStorageProvider, @"",
                                                 [NSString stringWithFormat:@"fid=%llu", i], &resolved);
             if (handle < 0) continue;
-            BOOL match = [wq_hd_norm(resolved ?: @"") isEqualToString:boot];
-            wq_hd_release(handle);
+            BOOL match = [WQNormPath(resolved ?: @"") isEqualToString:boot];
+            WQSandboxRelease(handle);
             if (match) {
                 curIno = i;
                 curPath = boot;
@@ -1496,14 +1443,14 @@ static unsigned long long wq_hd_inode(NSString *path)
                                             [NSString stringWithFormat:@"fid=%llu", curIno], &ignored);
         if (parent < 0) return 0;
         DIR *d = opendir(curPath.fileSystemRepresentation);
-        if (!d) { wq_hd_release(parent); return 0; }
+        if (!d) { WQSandboxRelease(parent); return 0; }
         unsigned long long next = 0;
         struct dirent *e;
         while ((e = readdir(d))) {
             if (!strcmp(e->d_name, want.fileSystemRepresentation)) { next = e->d_ino; break; }
         }
         closedir(d);
-        wq_hd_release(parent);
+        WQSandboxRelease(parent);
         if (!next) return 0;
         curIno = next;
         curPath = nextPath;
@@ -1528,7 +1475,7 @@ static int64_t wq_hd_try_photos(NSString *canonical, NSString **outError)
     }
     if (!wq_hd_openable(canonical)) {
         if (outError) *outError = @"token didn't open the path";
-        wq_hd_release(handle);
+        WQSandboxRelease(handle);
         return -5;
     }
     return handle;
@@ -1553,7 +1500,7 @@ static int64_t wq_hd_try_fid(NSString *canonical, NSString **outError)
     }
     if (!wq_hd_openable(canonical)) {
         if (outError) *outError = [NSString stringWithFormat:@"fid=%llu token didn't open the path", ino];
-        wq_hd_release(handle);
+        WQSandboxRelease(handle);
         return -5;
     }
     return handle;
@@ -1579,7 +1526,7 @@ static int64_t wq_hd_try_plain(NSString *canonical, NSString **outError)
     }
     if (!wq_hd_openable(canonical)) {
         if (outError) *outError = @"plain bookmark token didn't open the path";
-        wq_hd_release(handle);
+        WQSandboxRelease(handle);
         return -5;
     }
     return handle;
@@ -1587,7 +1534,7 @@ static int64_t wq_hd_try_plain(NSString *canonical, NSString **outError)
 
 int64_t wq_hotdog_token(NSString *path)
 {
-    NSString *canonical = wq_hd_norm(path);
+    NSString *canonical = WQNormPath(path);
     if (!wq_hotdog_supports(canonical)) return -1;
     if (wq_hd_path_recently_failed(canonical)) return -4;
 
@@ -1637,7 +1584,7 @@ int64_t wq_hotdog_token(NSString *path)
         [lock lock];
         NSUInteger count = ++failedWithoutCarrier;
         [lock unlock];
-        wq_hd_set_status(WQLocalized(@"no FileProvider carrier, and plain bookmark route is unavailable on this iOS version; choose a folder under On My iPhone"));
+        wq_hd_set_status(@"no FileProvider carrier, and plain bookmark route is unavailable on this iOS version; choose a folder under On My iPhone");
         if (count == 1) wq_log(@"hotdog: %@", detail);
         else if (count % 500 == 0) wq_log(@"hotdog: %lu grants failed without a carrier (latest %@)", (unsigned long)count, canonical);
         return -4;

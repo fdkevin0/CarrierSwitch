@@ -20,7 +20,6 @@ esac
 
 PREBUILT_APP_PATH="${PREBUILT_APP_PATH:-}"
 RCODESIGN_BIN="${RCODESIGN_BIN:-rcodesign}"
-[[ -n "${FORCE_SOFTWARE_RENDERER:-}" ]] && export FORCE_SOFTWARE_RENDERER
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -40,7 +39,6 @@ Usage: $0 [--app-path <path-to-CarrierSwitch.app>]
 Environment variables:
   PREBUILT_APP_PATH         Use an already-built unsigned CarrierSwitch.app (required on Linux).
   RCODESIGN_BIN             Path to rcodesign binary on Linux (default: rcodesign).
-  FORCE_SOFTWARE_RENDERER   Preserved for headless ikernel xcodebuild runs when set.
 EOF
             exit 0
             ;;
@@ -105,25 +103,13 @@ PY
 }
 
 # Resolve signing identifiers from Config/Signing.xcconfig (and optional Signing.local.xcconfig).
-if [[ "$HOST_OS" == "Darwin" && -z "$PREBUILT_APP_PATH" ]]; then
-    BUILD_SETTINGS=$(xcodebuild -project CarrierSwitch.xcodeproj -scheme CarrierSwitch \
-        -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-        -showBuildSettings 2>/dev/null)
-    read_setting() {
-        awk -v key="$1" '$1 == key && $2 == "=" { print $3; exit }' <<<"$BUILD_SETTINGS"
-    }
-    BUNDLE_ID=$(read_setting CARRIERSWITCH_BUNDLE_ID)
-    APP_GROUP=$(read_setting CARRIERSWITCH_APP_GROUP)
-    TROLLSTORE_TEAM_ID=$(read_setting CARRIERSWITCH_TROLLSTORE_TEAM_ID)
-else
-    XCCONFIG_VALUES=()
-    while IFS= read -r line; do
-        XCCONFIG_VALUES+=("$line")
-    done < <(resolve_xcconfig_settings)
-    BUNDLE_ID="${XCCONFIG_VALUES[0]:-}"
-    APP_GROUP="${XCCONFIG_VALUES[1]:-}"
-    TROLLSTORE_TEAM_ID="${XCCONFIG_VALUES[2]:-}"
-fi
+XCCONFIG_VALUES=()
+while IFS= read -r line; do
+    XCCONFIG_VALUES+=("$line")
+done < <(resolve_xcconfig_settings)
+BUNDLE_ID="${XCCONFIG_VALUES[0]:-}"
+APP_GROUP="${XCCONFIG_VALUES[1]:-}"
+TROLLSTORE_TEAM_ID="${XCCONFIG_VALUES[2]:-}"
 TROLLSTORE_APP_ID="${TROLLSTORE_TEAM_ID}.${BUNDLE_ID}"
 
 [[ -n "$BUNDLE_ID" && -n "$APP_GROUP" && -n "$TROLLSTORE_TEAM_ID" ]] || {
@@ -202,17 +188,6 @@ package_variant standard   CarrierSwitch.entitlements            CarrierSwitch.i
 package_variant hotdog     CarrierSwitch-NoGroup.entitlements    CarrierSwitch-hotd0g-only.ipa
 package_variant trollstore CarrierSwitch-TrollStore.entitlements CarrierSwitch-trollstore.tipa
 
-# Verify critical entitlements via Apple codesign on macOS before cleanup.
-if [[ "$HOST_OS" == "Darwin" ]]; then
-    entitlements_of() { codesign -d --entitlements :- "$STAGE/$1/Payload/CarrierSwitch.app" 2>/dev/null; }
-    grep -q "$APP_GROUP"                                <<<"$(entitlements_of standard)"
-    ! grep -q 'com.apple.private.security.no-sandbox'   <<<"$(entitlements_of standard)"
-    ! grep -q 'com.apple.security.application-groups'   <<<"$(entitlements_of hotdog)"
-    grep -q 'com.apple.private.security.no-sandbox'     <<<"$(entitlements_of trollstore)"
-    grep -q 'platform-application'                      <<<"$(entitlements_of trollstore)"
-    grep -q "$TROLLSTORE_APP_ID"                        <<<"$(entitlements_of trollstore)"
-fi
-
 # Independent cryptographic Mach-O / DER / CodeResources verification on both macOS and Linux.
 python3 "$ROOT/Scripts/verify_ipa.py" \
     --variant standard \
@@ -244,18 +219,8 @@ PY
 sha256_files() {
     if command -v shasum >/dev/null 2>&1; then
         shasum -a 256 "$@"
-    elif command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$@"
     else
-        python3 - "$@" <<'PY'
-import hashlib, sys
-for path in sys.argv[1:]:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    print(f"{h.hexdigest()}  {path}")
-PY
+        sha256sum "$@"
     fi
 }
 

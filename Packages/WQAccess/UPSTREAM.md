@@ -11,8 +11,8 @@ Trimmed to the `worse_query` + `hotd0g` sandbox-grant primitives and access logg
 
 - `Sources/WQAccess/include/WQAccess.h` (adds `wq_clear_grants`)
 - `Sources/WQAccess/include/WQHotdog.h`
-- `Sources/WQAccess/WQAccess.m` (simplified for single-directory serial grants; `[wqaccess]` log prefix; `dispatch_once` initialization for log lock and `dlsym` loaders; releases held sandbox handles on `wq_clear_grants`; atomic `described` counter; shared `WQCanonicalVarPath`)
-- `Sources/WQAccess/WQAccessSafety.h` (simplified `flock` + `.wq-caches-preserved` swap recovery for iOS 17+; cached Signulous regex)
-- `Sources/WQAccess/WQHotdog.m` (fixes lock-imbalance bug on non-4097 XPC resolve errors; unified TOC bookmark rewriter; resets inode cache & saved carrier bookmark on `wq_hotdog_reset`; device-only `#if` scoping without `-Wno-unused-function`; consistent CarrierSwitch log text)
+- `Sources/WQAccess/WQAccess.m` (simplified for single-directory serial grants; `[wqaccess]` log prefix; `dispatch_once` initialization for log lock and `dlsym` loaders; releases held sandbox handles on `wq_clear_grants`; atomic `described` counter; shares `WQNormPath`, `WQSandboxConsume`, `WQSandboxRelease`, and `SecTask` externs via `WQAccessSafety.h`)
+- `Sources/WQAccess/WQAccessSafety.h` (simplified `flock` + `.wq-caches-preserved` swap recovery for iOS 17+; cached Signulous regex; shared path/sandbox/SecTask helpers)
+- `Sources/WQAccess/WQHotdog.m` (fixes lock-imbalance bug on non-4097 XPC resolve errors; unified TOC bookmark rewriter; resets inode cache & saved carrier bookmark on `wq_hotdog_reset`; device-only `#if` scoping without `-Wno-unused-function`; removes write-only `gProxy`, iOS 15/16 `LSApplicationProxy` fallback, and no-op `WQLocalized*` macros; consistent CarrierSwitch log text)
 
 Excluded from upstream: file browser UI, LaunchServices parser, SQLite locks, inode scanner, and app localization bundles.

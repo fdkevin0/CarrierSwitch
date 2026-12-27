@@ -2,6 +2,7 @@
 #ifndef WQ_ACCESS_SAFETY_H
 #define WQ_ACCESS_SAFETY_H
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -10,13 +11,37 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char *const WQCacheMarker = ".wq-caches-swap.plist";
+typedef struct __SecTask *WQSecTaskRef;
+extern WQSecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+extern CFTypeRef SecTaskCopyValueForEntitlement(WQSecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+extern CFStringRef SecTaskCopySigningIdentifier(WQSecTaskRef task, CFErrorRef *error);
+
 static const char *const WQCacheSaved = ".wq-caches-preserved";
 static const char *const WQCacheLock = ".wq-caches-lock";
 
 static inline NSString *WQCanonicalVarPath(NSString *path) {
     return ([path isEqualToString:@"/var"] || [path hasPrefix:@"/var/"])
         ? [@"/private" stringByAppendingString:path] : path;
+}
+
+static inline NSString *WQNormPath(NSString *path) {
+    return WQCanonicalVarPath((path ?: @"").stringByStandardizingPath);
+}
+
+static inline int64_t WQSandboxConsume(const char *token) {
+    typedef int64_t (*consume_fn)(const char *);
+    static consume_fn consume;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ consume = (consume_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_consume"); });
+    return consume ? consume(token) : -1;
+}
+
+static inline void WQSandboxRelease(int64_t handle) {
+    typedef int (*release_fn)(int64_t);
+    static release_fn release;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ release = (release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release"); });
+    if (release && handle >= 0) release(handle);
 }
 
 static inline int WQOpenDirectoryNoLinks(NSString *path) {
@@ -67,7 +92,6 @@ static inline BOOL WQCacheSwapRecover(int library) {
         }
         if (renameatx_np(library, WQCacheSaved, library, "Caches", RENAME_EXCL) != 0) return NO;
     }
-    unlinkat(library, WQCacheMarker, 0);
     return YES;
 }
 
@@ -75,9 +99,7 @@ static inline BOOL WQRecoverCacheSwapAtPath(NSString *libraryPath) {
     int library = WQOpenDirectoryNoLinks(libraryPath);
     if (library < 0) return errno == ENOENT;
     struct stat st;
-    BOOL needsRecovery = fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) == 0 ||
-                         fstatat(library, WQCacheMarker, &st, AT_SYMLINK_NOFOLLOW) == 0;
-    if (!needsRecovery) { close(library); return YES; }
+    if (fstatat(library, WQCacheSaved, &st, AT_SYMLINK_NOFOLLOW) != 0) { close(library); return YES; }
     int lock = WQOpenRegularAt(library, WQCacheLock, O_RDWR | O_CREAT, 0600);
     BOOL ok = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0 && WQCacheSwapRecover(library);
     int err = errno;
@@ -105,7 +127,6 @@ static inline BOOL WQCacheSwapReset(int library, NSMutableArray<NSString *> *don
         if (renameatx_np(library, WQCacheSaved, library, dest.fileSystemRepresentation, RENAME_EXCL) != 0) return NO;
         [done addObject:cachesFree ? @"restored preserved Caches" : [@"moved preserved Caches to " stringByAppendingString:dest]];
     } else if (errno != ENOENT) return NO;
-    unlinkat(library, WQCacheMarker, 0);
     if (fstatat(library, "Caches", &st, AT_SYMLINK_NOFOLLOW) != 0) {
         if (errno != ENOENT || mkdirat(library, "Caches", 0755) != 0) return NO;
         [done addObject:@"created Caches"];

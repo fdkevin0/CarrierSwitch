@@ -73,17 +73,6 @@ extension CarrierDescriptor {
         }
     }
 
-    public var shortName: String {
-        switch self {
-        case .known(let target):
-            return target.shortName
-        case .custom(let name):
-            return name
-        case .unknown:
-            return String(localized: .commonUnknown)
-        }
-    }
-
     public var fullName: String {
         switch self {
         case .known(let target):

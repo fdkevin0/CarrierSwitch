@@ -13,16 +13,6 @@ OUT_DIR="${IDROID_MACOS_DIR:-/tmp/idroid-cache/macos}"
 BLOCK_SIZE="${SQSH_BLOCK_SIZE:-256K}"
 ZSTD_LEVEL="${SQSH_ZSTD_LEVEL:-6}"
 
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --bin-dir) BIN_DIR="$2"; shift 2 ;;
-    --out-dir) OUT_DIR="$2"; shift 2 ;;
-    --block-size) BLOCK_SIZE="$2"; shift 2 ;;
-    --zstd-level) ZSTD_LEVEL="$2"; shift 2 ;;
-    *) echo "error: unknown argument: $1" >&2; exit 2 ;;
-  esac
-done
-
 [ -x "${BIN_DIR}/ikernel" ] || { echo "error: missing ikernel in ${BIN_DIR}" >&2; exit 1; }
 [ -x "${BIN_DIR}/fwprep" ] || { echo "error: missing fwprep in ${BIN_DIR}" >&2; exit 1; }
 
@@ -165,16 +155,6 @@ echo "[prune] trimming unused GUI apps, ML weights, non-English lproj, and x86_6
 # mDNSResponder, cupsd, airportd) stay healthy and macos.sqsh fits under the 10 GiB cache cap.
 rm -rf "$FW" \
   "${ROOT}/System/Library/Templates" \
-  "${ROOT}/System/Library/ExtensionKit" \
-  "${ROOT}/System/Library/Components" \
-  "${ROOT}/System/Library/Perl" \
-  "${ROOT}/System/Library/Isp" \
-  "${ROOT}/System/Library/SpeechBase" \
-  "${ROOT}/System/Library/ProductDocuments" \
-  "${ROOT}/System/Library/Photos" \
-  "${ROOT}/System/Library/UserNotifications" \
-  "${ROOT}/System/Library/ScreenTime" \
-  "${ROOT}/System/Library/SetupAssistant" \
   "${ROOT}/usr/share/doc" \
   "${ROOT}/usr/share/man" \
   "${ROOT}/usr/share/vim" \

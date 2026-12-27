@@ -92,7 +92,9 @@ final class CarrierSwitchUITests: XCTestCase {
         XCTAssertTrue(allBackups.waitForExistence(timeout: 5))
         allBackups.tap()
 
-        let backupRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "backup-row-"))
+        let backupRows = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", AccessibilityID.backupRow(""))
+        )
         XCTAssertTrue(backupRows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(backupRows.count, 3)
 

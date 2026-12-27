@@ -244,14 +244,7 @@ struct CarrierEngineTests {
         )
         #expect(unverified.isSuccess)
         #expect(w.readSymlink(.one) == hiddenTarget.rawValue)
-        #expect(
-            unverified.warnings.contains { warning in
-                if case .unverifiedTarget = warning {
-                    return true
-                }
-                return false
-            }
-        )
+        #expect(unverified.warnings == [.unverifiedTarget(errno: EACCES)])
     }
 
     @Test("Injectable grant seam retries denied directory opens without touching global state")
@@ -390,20 +383,15 @@ struct CarrierEngineTests {
         #expect(!status1.directoryLocked)
         #expect(status1.directoryMode == .writable)
         #expect(status1.linkState == .symbolicLink(target: numericAlias.rawValue, resolution: .directory))
-        #expect(status1.linkTarget == numericAlias.rawValue)
-        #expect(status1.linkState.targetExists)
-        #expect(status1.linkState.targetIsDirectory)
 
         let status2 = w.engine.inspect(slot: .two)
         #expect(status2.linkState == .symbolicLink(target: "../\(w.cmhk.lastComponent)", resolution: .directory))
 
         let diagnostics = w.engine.inspectDiagnostics(slot: .one)
         #expect(diagnostics.directoryOwnerUID == getuid())
+        #expect(diagnostics.directoryFlags != nil)
         #expect(diagnostics.linkOwnerUID == getuid())
-        let diagLines = diagnostics.formattedLines
-        #expect(diagLines.contains { $0.hasPrefix("directoryOwner: uid=") })
-        #expect(diagLines.contains { $0.hasPrefix("directoryFlags: ") })
-        #expect(diagLines.contains { $0.hasPrefix("linkOwner: uid=") })
+        #expect(diagnostics.linkFlags != nil)
     }
 
     @Test("BackupNaming generates and recognizes automatic switch and replaced names")

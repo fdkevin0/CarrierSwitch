@@ -148,3 +148,9 @@ final class TestWorkspace {
         )
     }
 }
+
+extension EngineOutcome {
+    var value: Value? { try? result.get() }
+    var error: EngineError? { failure?.error }
+    var lockedAfter: Bool { status.directoryLocked }
+}

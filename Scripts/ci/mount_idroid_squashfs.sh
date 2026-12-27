@@ -7,7 +7,7 @@ usage() {
   cat <<'EOF' >&2
 Usage:
   mount_idroid_squashfs.sh build <src-dir> <out-sqsh> [--block-size 256K] [--zstd-level 6] [--checksum-file <path>]
-  mount_idroid_squashfs.sh mount --mount-root <dir> --macos-sqsh <path> [--xcode-sqsh <path>] [--lockfile <sha256-file>] [--workspace <host-dir>] [--guest-workspace-rel <rel>]
+  mount_idroid_squashfs.sh mount --mount-root <dir> --macos-sqsh <path> [--xcode-sqsh <path>] [--lockfile <sha256-file>] [--workspace <host-dir>]
   mount_idroid_squashfs.sh umount --mount-root <dir> [--clean]
 EOF
   exit 2
@@ -93,7 +93,6 @@ cmd_mount() {
       --xcode-sqsh) xcode_sqsh="$2"; shift 2 ;;
       --lockfile) lockfile="$2"; shift 2 ;;
       --workspace) workspace="$2"; shift 2 ;;
-      --guest-workspace-rel) guest_workspace_rel="${2#/}"; shift 2 ;;
       *) echo "error: unknown mount option: $1" >&2; usage ;;
     esac
   done

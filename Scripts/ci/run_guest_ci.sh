@@ -16,9 +16,6 @@ METRICS_FILE="${CI_METRICS_FILE:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --merged-root) MERGED_ROOT="$2"; shift 2 ;;
-    --ikernel) IKERNEL="$2"; shift 2 ;;
-    --timeout) TIMEOUT="$2"; shift 2 ;;
     --metrics-out) METRICS_FILE="$2"; shift 2 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac

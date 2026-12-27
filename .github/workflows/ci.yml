@@ -161,8 +161,6 @@ jobs:
 
       - name: Build immutable xcode.sqsh
         if: steps.cache-xcode.outputs.cache-hit != 'true'
-        env:
-          XCFETCH_COOKIES_B64: ${{ secrets.XCFETCH_COOKIES_B64 }}
         run: ./Scripts/ci/build_xcode_sqsh.sh
 
       - name: Save cached xcode.sqsh

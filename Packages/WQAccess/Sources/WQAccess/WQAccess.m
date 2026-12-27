@@ -25,15 +25,13 @@
 #import <unistd.h>
 #import <xpc/xpc.h>
 
-#define WQ_DEFINE_LOCK(name) \
-    static id name(void) { \
-        static id lock; \
-        static dispatch_once_t once; \
-        dispatch_once(&once, ^{ lock = [NSObject new]; }); \
-        return lock; \
-    }
-
-WQ_DEFINE_LOCK(wq_group_roots_lock)
+static id wq_group_roots_lock(void)
+{
+    static id lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
+}
 
 #pragma mark - Log
 
@@ -90,10 +88,6 @@ static NSString *wq_errno(int err) { return [NSString stringWithFormat:@"%s (err
 
 #pragma mark - App group
 
-typedef struct __SecTask *SecTaskRef;
-extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
-extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
-
 static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt, NSString **covered);
 
 // The App Group folder a token is issued for, read from an unused token
@@ -148,7 +142,7 @@ NSString *wq_app_group(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSArray *groups = nil;
-        SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+        WQSecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
         if (task) {
             CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
             if (value) groups = (__bridge_transfer NSArray *)value;
@@ -196,10 +190,7 @@ typedef void (*cq_set_ids_fn)(void *, xpc_object_t);
 typedef void *(*cq_result_fn)(void *);
 typedef void (*cq_free_fn)(void *);
 typedef char *(*cq_token_fn)(void *);
-typedef int64_t (*ext_consume_fn)(const char *);
 typedef const char *(*co_get_path_fn)(void *);
-
-static void wq_release_handle(int64_t handle);
 
 static int64_t wq_query_token(NSString *group, BOOL altFlags)
 {
@@ -218,7 +209,6 @@ static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt,
     static cq_result_fn single;
     static cq_free_fn freeQuery;
     static cq_token_fn copyToken;
-    static ext_consume_fn consume;
     static co_get_path_fn resultPath;
     static dispatch_once_t loadOnce;
     dispatch_once(&loadOnce, ^{
@@ -232,10 +222,9 @@ static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt,
         single = (cq_result_fn)dlsym(mgr, "container_query_get_single_result");
         freeQuery = (cq_free_fn)dlsym(mgr, "container_query_free");
         copyToken = (cq_token_fn)dlsym(mgr, "container_copy_sandbox_token");
-        consume = (ext_consume_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_consume");
         resultPath = (co_get_path_fn)dlsym(mgr, "container_object_get_path");
     });
-    if (!mgr || !create || !setClass || !setGroups || !setFlags || !setPart || !single || !freeQuery || !copyToken || !consume) return -2;
+    if (!mgr || !create || !setClass || !setGroups || !setFlags || !setPart || !single || !freeQuery || !copyToken) return -2;
 
     void *query = create();
     if (!query) return -3;
@@ -272,7 +261,7 @@ static int64_t wq_query_token_ex(NSString *group, BOOL altFlags, BOOL consumeIt,
             if (last.location != NSNotFound) *covered = [text substringFromIndex:NSMaxRange(last)];
         }
         if (!consumeIt) return token ? 0 : (result ? -6 : -5);
-        int64_t handle = token ? consume(token) : (result ? -6 : -5);
+        int64_t handle = token ? WQSandboxConsume(token) : (result ? -6 : -5);
         return token && handle < 0 ? -7 : handle;
     } @finally {
         if (token) free(token);
@@ -309,7 +298,7 @@ static int64_t wq_query(NSString *target, BOOL altFlags)
     } @finally {
         if (!WQCacheSwapRecover(library)) {
             wq_log(@"token cache recovery failed in %@ (%@)", libraryPath, wq_errno(errno));
-            if (handle >= 0) wq_release_handle(handle);
+            if (handle >= 0) WQSandboxRelease(handle);
             if (handle != -5) handle = -8;
         }
         close(lock);
@@ -352,24 +341,10 @@ BOOL wq_reset_access_cache(NSString *_Nullable *_Nullable errorText)
 static NSMutableDictionary<NSString *, NSNumber *> *gGrantedHandles;
 static NSRecursiveLock *gGrantLock;
 
-static void wq_release_handle(int64_t handle)
-{
-    typedef int (*ext_release_fn)(int64_t);
-    static ext_release_fn release;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ release = (ext_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release"); });
-    if (release && handle >= 0) release(handle);
-}
-
 static void wq_grants_init(void)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ gGrantedHandles = [NSMutableDictionary new]; gGrantLock = [NSRecursiveLock new]; });
-}
-
-static NSString *wq_norm(NSString *path)
-{
-    return WQCanonicalVarPath((path ?: @"").stringByStandardizingPath);
 }
 
 // Whether the target can now be opened. Only a sandbox denial (EPERM) counts
@@ -389,7 +364,7 @@ static int64_t wq_hotdog_grant_handle(NSString *key)
 {
     int64_t handle = wq_hotdog_token(key);
     if (handle >= 0 && !wq_grant_opens(key)) {
-        wq_release_handle(handle);
+        WQSandboxRelease(handle);
         return -1;
     }
     return handle;
@@ -464,10 +439,10 @@ static int64_t wq_grant_acquire(NSString *key)
             }
         }
         BOOL usedAlt = altFirst;
-        if (handle >= 0 && !wq_grant_opens(key)) { wq_release_handle(handle); handle = -8; }
+        if (handle >= 0 && !wq_grant_opens(key)) { WQSandboxRelease(handle); handle = -8; }
         if (handle < 0 && handle != -1 && handle != -2) {
             int64_t alt = wq_query(key, !altFirst);
-            if (alt >= 0 && !wq_grant_opens(key)) { wq_release_handle(alt); alt = -8; }
+            if (alt >= 0 && !wq_grant_opens(key)) { WQSandboxRelease(alt); alt = -8; }
             if (alt >= 0) { handle = alt; usedAlt = !altFirst; }
         }
         if (handle >= 0 && preferAlt < 0) preferAlt = usedAlt;
@@ -485,14 +460,14 @@ void wq_clear_grants(void)
     [gGrantedHandles removeAllObjects];
     [gGrantLock unlock];
     for (NSNumber *handle in handles) {
-        wq_release_handle(handle.longLongValue);
+        WQSandboxRelease(handle.longLongValue);
     }
 }
 
 static BOOL wq_grant_unchecked(NSString *path)
 {
     wq_grants_init();
-    NSString *key = wq_norm(path);
+    NSString *key = WQNormPath(path);
     [gGrantLock lock];
     if (gGrantedHandles[key] != nil) { [gGrantLock unlock]; return YES; }
     int64_t handle = wq_grant_acquire(key);

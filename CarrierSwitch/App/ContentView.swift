@@ -132,27 +132,25 @@ struct ContentView: View {
                     .controlSize(.large)
                     .accessibilityIdentifier(AccessibilityID.chooseFolderButton)
 
-                    Button {
-                        Task { await model.refresh() }
-                    } label: {
-                        Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(model.isRefreshing)
-                    .accessibilityIdentifier(AccessibilityID.retryAccessButton)
+                    retryAccessButton
+                        .buttonStyle(.borderless)
                 }
             } else {
-                Button {
-                    Task { await model.refresh() }
-                } label: {
-                    Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(model.isRefreshing)
-                .accessibilityIdentifier(AccessibilityID.retryAccessButton)
+                retryAccessButton
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
             }
         }
+    }
+
+    private var retryAccessButton: some View {
+        Button {
+            Task { await model.refresh() }
+        } label: {
+            Label(model.isRefreshing ? .actionChecking : .actionRetry, systemImage: "arrow.clockwise")
+        }
+        .disabled(model.isRefreshing)
+        .accessibilityIdentifier(AccessibilityID.retryAccessButton)
     }
 
     private func readyForm(status: WorkspaceStatus) -> some View {

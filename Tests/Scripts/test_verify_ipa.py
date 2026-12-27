@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import plistlib
 import shutil
 import struct
@@ -42,30 +44,13 @@ def _der_tlv(tag: int, body: bytes) -> bytes:
     return bytes([tag]) + _der_len(len(body)) + body
 
 
-def _der_int(value: int) -> bytes:
-    if value == 0:
-        raw = b"\x00"
-    else:
-        length = (value.bit_length() + 8) // 8
-        raw = value.to_bytes(length, "big", signed=True)
-    return _der_tlv(0x02, raw)
-
-
 def _der_value(value: Any, *, bool_true_byte: int = 0xFF) -> bytes:
     if isinstance(value, bool):
         return _der_tlv(0x01, bytes([bool_true_byte if value else 0x00]))
-    if isinstance(value, int):
-        return _der_int(value)
     if isinstance(value, str):
         return _der_tlv(0x0C, value.encode("utf-8"))
-    if isinstance(value, bytes):
-        return _der_tlv(0x04, value)
-    if isinstance(value, list):
-        body = b"".join(_der_value(item, bool_true_byte=bool_true_byte) for item in value)
-        return _der_tlv(0x30, body)
-    if isinstance(value, dict):
-        return _der_dict(value, sort_keys=True, bool_true_byte=bool_true_byte)
-    raise TypeError(f"Unsupported value type: {type(value)}")
+    body = b"".join(_der_value(item, bool_true_byte=bool_true_byte) for item in value)
+    return _der_tlv(0x30, body)
 
 
 def _der_dict(
@@ -83,7 +68,9 @@ def _der_dict(
 def encode_core_entitlements_der(
     mapping: dict[str, Any], *, sort_keys: bool = True, bool_true_byte: int = 0xFF
 ) -> bytes:
-    body = _der_int(1) + _der_dict(mapping, sort_keys=sort_keys, bool_true_byte=bool_true_byte)
+    body = _der_tlv(0x02, b"\x01") + _der_dict(
+        mapping, sort_keys=sort_keys, bool_true_byte=bool_true_byte
+    )
     return _der_tlv(0x70, body)
 
 
@@ -99,7 +86,6 @@ def _build_signed_macho(
     xml_entitlements: dict[str, Any],
     der_payload: bytes | None = None,
     cputype: int = verify_ipa.CPU_TYPE_ARM64,
-    cd_version: int = 0x20400,
     cd_flags: int = verify_ipa.CS_ADHOC,
     exec_seg_flags: int = verify_ipa.CS_EXECSEG_MAIN_BINARY,
     cd_identifier: str = BUNDLE_ID,
@@ -116,8 +102,6 @@ def _build_signed_macho(
     )
     der_blob = struct.pack(">II", 0xFADE7172, 8 + len(raw_der)) + raw_der
 
-    # Build unsigned Mach-O body of exact size code_limit with 1 LC_CODE_SIGNATURE load command
-    # We'll patch datasize after computing SuperBlob size, then hash code pages!
     n_special = 7
     n_code = code_limit // page_size
     ident_bytes = cd_identifier.encode("utf-8") + b"\x00"
@@ -125,14 +109,12 @@ def _build_signed_macho(
     hash_offset = ident_offset + len(ident_bytes) + n_special * 32
     cd_len = hash_offset + n_code * 32
 
-    # SuperBlob layout: header(12) + 3 index entries(24) = 36
     sb_header_size = 12 + 3 * 8
     cd_off = sb_header_size
     xml_off = cd_off + cd_len
     der_off = xml_off + len(xml_blob)
     sb_len = der_off + len(der_blob)
 
-    # Mach-O 64-bit little-endian header (32B) + LC_CODE_SIGNATURE (16B) + padding to code_limit
     header = struct.pack(
         "<IIIIIIII",
         verify_ipa.MH_MAGIC_64,
@@ -147,7 +129,6 @@ def _build_signed_macho(
     lc_sig = struct.pack("<IIII", verify_ipa.LC_CODE_SIGNATURE, 16, code_limit, sb_len)
     code_region = bytearray(header + lc_sig + b"\x90" * (code_limit - 48))
 
-    # Hash code pages BEFORE optional tampering
     code_hashes = b"".join(
         hashlib.sha256(code_region[i * page_size : (i + 1) * page_size]).digest()
         for i in range(n_code)
@@ -172,7 +153,7 @@ def _build_signed_macho(
         ">IIIIIIIIIBBBBI",
         verify_ipa.CSMAGIC_CODEDIRECTORY,
         cd_len,
-        cd_version,
+        0x20400,
         cd_flags,
         hash_offset,
         ident_offset,
@@ -336,18 +317,37 @@ class VerifyIpaTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="test-verify-ipa-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def test_valid_standard_ipa_and_dump_der(self) -> None:
+    def _assert_rejects(
+        self,
+        filename: str,
+        pattern: str,
+        *,
+        variant: str = "standard",
+        entitlements: dict[str, Any] = STANDARD_ENTITLEMENTS,
+        app_group: str | None = APP_GROUP,
+        trollstore_app_id: str | None = None,
+        **fixture_kwargs: Any,
+    ) -> None:
+        archive = _write_fixture_ipa(
+            self.tmp / filename,
+            entitlements=entitlements,
+            **fixture_kwargs,
+        )
+        with self.assertRaisesRegex(verify_ipa.VerificationError, pattern):
+            verify_ipa.verify_ipa(
+                archive,
+                variant=variant,
+                bundle_id=BUNDLE_ID,
+                app_group=app_group,
+                trollstore_app_id=trollstore_app_id,
+            )
+
+    def test_valid_standard_ipa(self) -> None:
         ipa = _write_fixture_ipa(self.tmp / "standard.ipa", entitlements=STANDARD_ENTITLEMENTS)
-        der_out = self.tmp / "out" / "standard.der"
         der = verify_ipa.verify_ipa(
-            ipa,
-            variant="standard",
-            bundle_id=BUNDLE_ID,
-            app_group=APP_GROUP,
-            dump_der_path=der_out,
+            ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
         )
         self.assertEqual(der, encode_core_entitlements_der(STANDARD_ENTITLEMENTS))
-        self.assertEqual(der_out.read_bytes(), der)
 
     def test_valid_hotdog_ipa(self) -> None:
         ipa = _write_fixture_ipa(self.tmp / "hotdog.ipa", entitlements=HOTDOG_ENTITLEMENTS)
@@ -376,120 +376,76 @@ class VerifyIpaTests(unittest.TestCase):
         self.assertEqual(der, encode_core_entitlements_der(STANDARD_ENTITLEMENTS))
 
     def test_rejects_code_page_byte_flip(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "flipped.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
-            flip_code_byte=True,
+        self._assert_rejects(
+            "flipped.ipa", "Code page 0.*SHA-256 mismatch", flip_code_byte=True
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "Code page 0.*SHA-256 mismatch"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_tampered_info_plist(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "bad-info.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
-            tamper_info_plist_after_sign=True,
+        self._assert_rejects(
+            "bad-info.ipa", "special slot -1", tamper_info_plist_after_sign=True
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "special slot -1"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_tampered_code_resources(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "bad-cr.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
-            tamper_code_resources_after_sign=True,
+        self._assert_rejects(
+            "bad-cr.ipa", "special slot -3", tamper_code_resources_after_sign=True
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "special slot -3"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_mismatched_code_resources_asset_hash(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "bad-asset.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
+        self._assert_rejects(
+            "bad-asset.ipa",
+            "CodeResources files2 SHA-256 mismatch.*Assets.car",
             tamper_asset_after_cr=True,
         )
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "CodeResources files2 SHA-256 mismatch.*Assets.car"
-        ):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_empty_required_icon(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "empty-icon.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
+        self._assert_rejects(
+            "empty-icon.ipa",
+            "Required asset is empty.*AppIcon60x60@2x.png",
             empty_icon=True,
         )
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "Required asset is empty.*AppIcon60x60@2x.png"
-        ):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_unsealed_extra_file(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "unsealed.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
+        self._assert_rejects(
+            "unsealed.ipa",
+            "Unsealed file in app bundle.*injected.txt",
             extra_unsealed_file="injected.txt",
         )
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "Unsealed file in app bundle.*injected.txt"
-        ):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_standard_entitlements_as_hotdog_variant(self) -> None:
-        ipa = _write_fixture_ipa(self.tmp / "std-as-hd.ipa", entitlements=STANDARD_ENTITLEMENTS)
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "hotdog variant must have empty"):
-            verify_ipa.verify_ipa(ipa, variant="hotdog", bundle_id=BUNDLE_ID)
+        self._assert_rejects(
+            "std-as-hd.ipa",
+            "hotdog variant must have empty",
+            variant="hotdog",
+            app_group=None,
+        )
 
     def test_rejects_standard_variant_with_no_sandbox(self) -> None:
         bad_std = {
             "com.apple.security.application-groups": [APP_GROUP],
             "com.apple.private.security.no-sandbox": True,
         }
-        ipa = _write_fixture_ipa(self.tmp / "std-nosandbox.ipa", entitlements=bad_std)
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "must NOT contain com.apple.private.security.no-sandbox"
-        ):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
+        self._assert_rejects(
+            "std-nosandbox.ipa",
+            "must NOT contain com.apple.private.security.no-sandbox",
+            entitlements=bad_std,
+        )
 
     def test_rejects_trollstore_wrong_app_id(self) -> None:
-        tipa = _write_fixture_ipa(
-            self.tmp / "ts-wrong-id.tipa", entitlements=TROLLSTORE_ENTITLEMENTS
+        self._assert_rejects(
+            "ts-wrong-id.tipa",
+            "application-identifier",
+            variant="trollstore",
+            entitlements=TROLLSTORE_ENTITLEMENTS,
+            app_group=None,
+            trollstore_app_id="WRONGTEAM0.com.fdkevin.carrierswitch",
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "application-identifier"):
-            verify_ipa.verify_ipa(
-                tipa,
-                variant="trollstore",
-                bundle_id=BUNDLE_ID,
-                trollstore_app_id="WRONGTEAM0.com.fdkevin.carrierswitch",
-            )
 
     def test_rejects_xml_vs_der_entitlements_mismatch(self) -> None:
-        mismatched_der = encode_core_entitlements_der(HOTDOG_ENTITLEMENTS)
-        ipa = _write_fixture_ipa(
-            self.tmp / "der-mismatch.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
-            der_payload=mismatched_der,
+        self._assert_rejects(
+            "der-mismatch.ipa",
+            "DER entitlements do not match XML entitlements",
+            der_payload=encode_core_entitlements_der(HOTDOG_ENTITLEMENTS),
         )
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "DER entitlements do not match XML entitlements"
-        ):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_rejects_non_canonical_der_key_ordering(self) -> None:
         unsorted = {
@@ -498,99 +454,68 @@ class VerifyIpaTests(unittest.TestCase):
             "com.apple.developer.team-identifier": TROLLSTORE_TEAM,
             "com.apple.private.security.no-sandbox": True,
         }
-        unsorted_der = encode_core_entitlements_der(unsorted, sort_keys=False)
-        tipa = _write_fixture_ipa(
-            self.tmp / "unsorted-der.tipa",
+        self._assert_rejects(
+            "unsorted-der.tipa",
+            "Non-canonical DER entitlement key order",
+            variant="trollstore",
             entitlements=TROLLSTORE_ENTITLEMENTS,
-            der_payload=unsorted_der,
+            app_group=None,
+            trollstore_app_id=TROLLSTORE_APP_ID,
+            der_payload=encode_core_entitlements_der(unsorted, sort_keys=False),
         )
-        with self.assertRaisesRegex(
-            verify_ipa.VerificationError, "Non-canonical DER entitlement key order"
-        ):
-            verify_ipa.verify_ipa(
-                tipa,
-                variant="trollstore",
-                bundle_id=BUNDLE_ID,
-                trollstore_app_id=TROLLSTORE_APP_ID,
-            )
 
     def test_rejects_non_canonical_der_boolean(self) -> None:
-        bad_bool_der = encode_core_entitlements_der(TROLLSTORE_ENTITLEMENTS, bool_true_byte=0x01)
-        tipa = _write_fixture_ipa(
-            self.tmp / "bad-bool.tipa",
+        self._assert_rejects(
+            "bad-bool.tipa",
+            "Non-canonical DER BOOLEAN",
+            variant="trollstore",
             entitlements=TROLLSTORE_ENTITLEMENTS,
-            der_payload=bad_bool_der,
+            app_group=None,
+            trollstore_app_id=TROLLSTORE_APP_ID,
+            der_payload=encode_core_entitlements_der(TROLLSTORE_ENTITLEMENTS, bool_true_byte=0x01),
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "Non-canonical DER BOOLEAN"):
-            verify_ipa.verify_ipa(
-                tipa,
-                variant="trollstore",
-                bundle_id=BUNDLE_ID,
-                trollstore_app_id=TROLLSTORE_APP_ID,
-            )
 
     def test_rejects_missing_adhoc_flag(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "no-adhoc.ipa", entitlements=STANDARD_ENTITLEMENTS, cd_flags=0
-        )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "missing CS_ADHOC"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
+        self._assert_rejects("no-adhoc.ipa", "missing CS_ADHOC", cd_flags=0)
 
     def test_rejects_missing_main_binary_exec_seg_flag(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "no-main-bin.ipa", entitlements=STANDARD_ENTITLEMENTS, exec_seg_flags=0
-        )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "CS_EXECSEG_MAIN_BINARY"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
+        self._assert_rejects("no-main-bin.ipa", "CS_EXECSEG_MAIN_BINARY", exec_seg_flags=0)
 
     def test_rejects_wrong_code_directory_identifier(self) -> None:
-        ipa = _write_fixture_ipa(
-            self.tmp / "wrong-ident.ipa",
-            entitlements=STANDARD_ENTITLEMENTS,
-            cd_identifier="com.example.other",
+        self._assert_rejects(
+            "wrong-ident.ipa", "CodeDirectory identifier", cd_identifier="com.example.other"
         )
-        with self.assertRaisesRegex(verify_ipa.VerificationError, "CodeDirectory identifier"):
-            verify_ipa.verify_ipa(
-                ipa, variant="standard", bundle_id=BUNDLE_ID, app_group=APP_GROUP
-            )
 
     def test_cli_exit_codes_for_valid_and_tampered_archives(self) -> None:
         good_ipa = _write_fixture_ipa(self.tmp / "cli-good.ipa", entitlements=STANDARD_ENTITLEMENTS)
         bad_ipa = _write_fixture_ipa(
             self.tmp / "cli-bad.ipa", entitlements=STANDARD_ENTITLEMENTS, flip_code_byte=True
         )
-        der_out = self.tmp / "cli.der"
-        good_rc = verify_ipa.main(
-            [
-                "--variant",
-                "standard",
-                "--bundle-id",
-                BUNDLE_ID,
-                "--app-group",
-                APP_GROUP,
-                "--dump-der",
-                str(der_out),
-                str(good_ipa),
-            ]
-        )
-        bad_rc = verify_ipa.main(
-            [
-                "--variant",
-                "standard",
-                "--bundle-id",
-                BUNDLE_ID,
-                "--app-group",
-                APP_GROUP,
-                str(bad_ipa),
-            ]
-        )
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            good_rc = verify_ipa.main(
+                [
+                    "--variant",
+                    "standard",
+                    "--bundle-id",
+                    BUNDLE_ID,
+                    "--app-group",
+                    APP_GROUP,
+                    str(good_ipa),
+                ]
+            )
+            bad_rc = verify_ipa.main(
+                [
+                    "--variant",
+                    "standard",
+                    "--bundle-id",
+                    BUNDLE_ID,
+                    "--app-group",
+                    APP_GROUP,
+                    str(bad_ipa),
+                ]
+            )
         self.assertEqual(good_rc, 0)
         self.assertEqual(bad_rc, 1)
-        self.assertTrue(der_out.is_file())
 
 
 if __name__ == "__main__":

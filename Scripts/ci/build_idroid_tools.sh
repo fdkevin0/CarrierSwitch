@@ -8,15 +8,6 @@ IDROID_SHA="${IDROID_SHA:-1a7bdada05131e92e64c99215f5cbeb6381c6528}"
 OUT_DIR="${IDROID_BIN_DIR:-/tmp/idroid-cache/bin}"
 PATCH_FILE="${ROOT}/Scripts/ci/patches/idroid-bsd-ro-perms.patch"
 
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --out-dir) OUT_DIR="$2"; shift 2 ;;
-    --sha) IDROID_SHA="$2"; shift 2 ;;
-    --patch) PATCH_FILE="$2"; shift 2 ;;
-    *) echo "error: unknown argument: $1" >&2; exit 2 ;;
-  esac
-done
-
 [ -f "$PATCH_FILE" ] || { echo "error: missing patch file: $PATCH_FILE" >&2; exit 1; }
 
 if ! command -v cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1 || ! command -v g++ >/dev/null 2>&1 || [ ! -f /usr/include/zlib.h ]; then
